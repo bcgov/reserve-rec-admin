@@ -52,6 +52,9 @@ export class CapacityFiltersComponent implements OnInit {
   private facilitiesMap: Map<string, any> = new Map(); // Map to store facilities by pk 
   private productsMap: Map<string, any> = new Map(); // Map to store products by pk::sk
 
+  // Add or remove more parks as needed. 
+  private allowedCollectionIds = ['bcparks_7', 'bcparks_363', 'bcparks_15', 'bcparks_8'];
+
   // Loading states for individual dropdowns
   loadingFacilities = false;
   loadingProducts = false;
@@ -173,11 +176,12 @@ export class CapacityFiltersComponent implements OnInit {
 
   private mapCollectionsToOptions(collections: any[]): CollectionDropdownOption[] {
     return collections
-      .filter(c => c.isVisible !== false)
+      .filter(c => c.isVisible !== false && this.allowedCollectionIds.includes(c.collectionId))
       .map(c => ({
         display: c.displayName ? `${c.displayName} (${c.collectionId})` : c.collectionId,
         value: c.collectionId,
-      }));
+      }))
+      .sort((a, b) => a.display.localeCompare(b.display));
   }
 
   private extractArrayFromResponse(data: any): any[] {
