@@ -1,6 +1,6 @@
 name: Deploy Reserve-Rec-Admin Prod
 
-run-name: Deploying ${{ github.ref_name }} (Admin) to prod
+run-name: Deploying ${{ inputs.releaseTag }} (Admin) to prod
 
 on:
   workflow_dispatch:
@@ -42,6 +42,13 @@ jobs:
       ### Checkout GitHub Repo
       - name: Checkout repo
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.releaseTag }}
+
+      # github.sha is the dispatch branch's head, not the release, so cache keys and
+      # build labels use the checked-out commit instead.
+      - name: Record release commit
+        run: echo "RELEASE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
       - name: Install AWS CDK
         run: |
@@ -83,11 +90,11 @@ jobs:
         with:
           path: |
             **dist
-          key: ${{ github.sha }}-dist
+          key: ${{ env.RELEASE_SHA }}-dist
       - name: Run yarn build
         if: steps.cache-build.outputs.cache-hit != 'true'
         env:
-          GH_HASH: ${{ github.sha }}
+          GH_HASH: ${{ env.RELEASE_SHA }}
         run: |
           sed 's@localConfigEndpoint@'true'@g' src/env.js.template | sed 's@localGHHash@'"$GH_HASH"'@g' > src/env.js
           yarn build
@@ -95,7 +102,7 @@ jobs:
       ### Upload dist to S3 ###
       - name: Deploy to S3
         env:
-          DIR_NAME: ${{ github.sha }}
+          DIR_NAME: ${{ env.RELEASE_SHA }}
         run: |
           echo "Deploying to $S3_BUCKET/$DIR_NAME"
           aws s3 sync dist s3://$S3_BUCKET/$DIR_NAME --cache-control "no-cache, no-store, must-revalidate"
