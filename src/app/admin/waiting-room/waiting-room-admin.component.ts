@@ -8,7 +8,7 @@ import {
 } from '../../services/waiting-room-admin.service';
 import { ToastService, ToastTypes } from '../../services/toast.service';
 import { ConfirmationModalComponent } from '../../shared/components/confirmation-modal/confirmation-modal.component';
-import { Mode2ScheduleComponent, nextRunText, scheduleTitle } from './mode2-schedule/mode2-schedule.component';
+import { Mode2ScheduleComponent, countFacilityOverlaps, facilityOverlapWarning, nextRunText, scheduleTitle } from './mode2-schedule/mode2-schedule.component';
 import { STAY_ON_CHOICES, pacificDayTime, pacificLocalToIso, pacificTime, pacificToday, stayOnLabel } from './pacific-time';
 
 const MODE2_MAX_FIRST_RELEASE_MS = 24 * 60 * 60 * 1000;
@@ -105,12 +105,14 @@ export class WaitingRoomAdminComponent implements OnInit {
     }
     const firstReleaseNote = firstReleaseAt ? ` The first batch goes out at ${pacificDayTime(firstReleaseAt)}.` : '';
     const offNote = ` It turns off at ${pacificDayTime(this.manualOffAt())} (Pacific).`;
+    const overlap = next ? facilityOverlapWarning(countFacilityOverlaps(this.queues, Date.now(), Date.parse(this.manualOffAt())), true) : '';
+    const overlapNote = overlap ? ` ${overlap}` : '';
     const scheduleNote = this.schedules.some(s => s.enabled) ? ' Scheduled runs still happen.' : '';
     const modalRef = this.modalService.show(ConfirmationModalComponent, {
       initialState: {
         title: next ? 'Activate Full-Site Gating (Mode 2)' : 'Deactivate Full-Site Gating',
         body: next
-          ? `All visitors without an admission token will be queued. Batches of ${this.mode2BatchSize} will be admitted every ${this.mode2IntervalMinutes} minute(s).${firstReleaseNote}${offNote} Activate?`
+          ? `All visitors without an admission token will be queued. Batches of ${this.mode2BatchSize} will be admitted every ${this.mode2IntervalMinutes} minute(s).${firstReleaseNote}${offNote}${overlapNote} Activate?`
           : `Normal browsing will resume.${scheduleNote} Deactivate Mode 2?`,
         confirmText: next ? 'Activate' : 'Deactivate',
         confirmClass: next ? 'btn btn-warning' : 'btn btn-primary',
@@ -360,7 +362,7 @@ export class WaitingRoomAdminComponent implements OnInit {
           'Success', ToastTypes.SUCCESS,
         );
       }
-      if (result.errors.length && !result.created.length) {
+      if (result.errors.length) {
         this.toastService.addMessage(
           result.errors.map((e: any) => `${e.startDate}: ${e.reason}`).join('; '),
           'Error', ToastTypes.ERROR,

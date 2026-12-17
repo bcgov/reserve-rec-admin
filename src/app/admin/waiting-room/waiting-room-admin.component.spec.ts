@@ -136,4 +136,56 @@ describe('WaitingRoomAdminComponent Mode 2 activation', () => {
     component.mode2Queue = {} as any;
     expect(component.isFirstReleasePending()).toBe(false);
   });
+
+  describe('facility queue overlap', () => {
+    const queue = (status: string, openingTime: string, type = 'dayuse') =>
+      ({ queueId: `QUEUE#bcparks_1#${type}#1#2026-12-17`, queueStatus: status, openingTime }) as any;
+
+    it('adds one line to the confirm when day-use facility queues are open or open before Mode 2 turns off', async () => {
+      component.queues = [
+        queue('releasing', new Date(Date.now() - HOUR).toISOString()),
+        queue('pre-open', new Date(Date.now() + HOUR).toISOString()),
+        queue('pre-open', new Date(Date.now() + 5 * HOUR).toISOString()),
+        queue('releasing', new Date(Date.now() - HOUR).toISOString(), 'backcountryCamp'),
+      ];
+      await activate();
+      expect(modalBody).toContain('2 facility waiting rooms are open or open before Mode 2 turns off.');
+      expect(modalBody).toContain('will wait again at those facilities.');
+      expect(wrService.toggleMode2).toHaveBeenCalled();
+    });
+
+    it('adds nothing when no facility queue overlaps', async () => {
+      component.queues = [queue('pre-open', new Date(Date.now() + 5 * HOUR).toISOString())];
+      await activate();
+      expect(modalBody).not.toContain('facility');
+    });
+  });
+
+  describe('create queues toast', () => {
+    let toast: any;
+    beforeEach(() => {
+      toast = TestBed.inject(ToastService);
+      component.createForm.setValue({
+        collectionId: 'c', activityType: 'dayuse', activityId: '1',
+        openingTimes: [],
+      });
+      component.addOpeningTimeRow();
+      component.openingTimesArray.at(0).setValue({ startDate: '2026-12-20', openingTime: '2026-12-20T07:00' });
+    });
+
+    it('lists the refusal reasons even when some queues were created', async () => {
+      wrService.createQueues = jest.fn().mockResolvedValue({
+        created: [{}], errors: [{ startDate: '2026-12-21', reason: 'Mode 2 is on then' }],
+      });
+      await component.submitCreate();
+      expect(toast.addMessage).toHaveBeenCalledWith('Created 1 queue(s), 1 error(s)', 'Success', expect.anything());
+      expect(toast.addMessage).toHaveBeenCalledWith('2026-12-21: Mode 2 is on then', 'Error', expect.anything());
+    });
+
+    it('shows no error toast when nothing was refused', async () => {
+      wrService.createQueues = jest.fn().mockResolvedValue({ created: [{}], errors: [] });
+      await component.submitCreate();
+      expect(toast.addMessage).toHaveBeenCalledTimes(1);
+    });
+  });
 });

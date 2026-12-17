@@ -178,7 +178,7 @@
           Deactivating by hand turns Mode 2 off for today only. Tomorrow's scheduled run still happens.
         </p>
 
-        <app-mode2-schedule class="d-block border-top mt-3 pt-3" [schedules]="schedules" [runs]="runs"
+        <app-mode2-schedule class="d-block border-top mt-3 pt-3" [schedules]="schedules" [runs]="runs" [queues]="queues"
                             (changed)="loadSchedules()" (editingChange)="scheduleEditing = $event"></app-mode2-schedule>
       </div>
     </div>
