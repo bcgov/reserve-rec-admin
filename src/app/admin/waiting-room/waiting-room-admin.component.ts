@@ -380,7 +380,6 @@ export class WaitingRoomAdminComponent implements OnInit {
   // ── Helpers ───────────────────────────────────────────────────────────────
 
   formatQueueId(queueId: string): string {
-    // "QUEUE#golden-ears#camping#standard-sites#2026-07-01" → "golden-ears / camping / standard-sites / 2026-07-01"
     return queueId.replace(/^QUEUE#/, '').replace(/#/g, ' / ');
   }
 
