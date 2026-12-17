@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { BsModalService } from 'ngx-bootstrap/modal';
-import { Mode2ScheduleComponent, nextRunText, scheduleErrors } from './mode2-schedule.component';
+import { Mode2ScheduleComponent, countFacilityOverlaps, facilityOverlapWarning, nextRunText, scheduleErrors } from './mode2-schedule.component';
 import { WaitingRoomAdminService } from '../../../services/waiting-room-admin.service';
 import { ToastService } from '../../../services/toast.service';
 import { pacificLocalToIso, pacificTime, pacificToday } from '../pacific-time';
@@ -198,5 +198,94 @@ describe('Mode2ScheduleComponent form', () => {
     expect(onAt.getAttribute('aria-invalid')).toBe('true');
     expect(onAt.getAttribute('aria-describedby')).toBe('schedOnAtError');
     expect(fixture.nativeElement.querySelector('#schedOnAtError').textContent).toContain('Enter the on time');
+  });
+});
+
+describe('facility overlap', () => {
+  const NOW_MS = NOW.getTime();
+  const HOUR = 3600 * 1000;
+  const q = (type: string, status: string, opens: number, collection = 'bcparks_1') =>
+    ({ queueId: `QUEUE#${collection}#${type}#1#2026-12-17`, queueStatus: status, openingTime: new Date(opens).toISOString() }) as any;
+
+  it('counts open day-use queues once the window has begun, not backcountry, Mode 2 or closed ones', () => {
+    const queues = [
+      q('frontcountryCamp', 'releasing', NOW_MS - HOUR),
+      q('dayuse', 'randomizing', NOW_MS - HOUR),
+      q('backcountryCamp', 'releasing', NOW_MS - HOUR),
+      q('dayuse', 'closed', NOW_MS - HOUR),
+      q('dayuse', 'releasing', NOW_MS - HOUR, 'MODE2'),
+    ];
+    expect(countFacilityOverlaps(queues, NOW_MS, NOW_MS + HOUR, NOW_MS)).toBe(2);
+    // A future window does not count queues that are open now.
+    expect(countFacilityOverlaps(queues, NOW_MS + 5 * HOUR, NOW_MS + 6 * HOUR, NOW_MS)).toBe(0);
+  });
+
+  it('counts a pre-open queue only when it opens before the window ends', () => {
+    const queues = [q('dayuse', 'pre-open', NOW_MS + 30 * 60_000), q('dayuse', 'pre-open', NOW_MS + 3 * HOUR)];
+    expect(countFacilityOverlaps(queues, NOW_MS, NOW_MS + HOUR, NOW_MS)).toBe(1);
+  });
+
+  it('counts a pre-open queue that is already open-able when Mode 2 turns on now, not for a later window', () => {
+    const queues = [q('dayuse', 'pre-open', NOW_MS - HOUR)];
+    expect(countFacilityOverlaps(queues, NOW_MS, NOW_MS + HOUR, NOW_MS)).toBe(1);
+    expect(countFacilityOverlaps(queues, NOW_MS + 5 * HOUR, NOW_MS + 6 * HOUR, NOW_MS)).toBe(0);
+  });
+
+  it('counts a pre-open queue opening inside a later window, not at its end', () => {
+    const from = NOW_MS + 5 * HOUR;
+    expect(countFacilityOverlaps([q('dayuse', 'pre-open', from + 10 * 60_000)], from, from + HOUR, NOW_MS)).toBe(1);
+    expect(countFacilityOverlaps([q('dayuse', 'pre-open', from + HOUR)], from, from + HOUR, NOW_MS)).toBe(0);
+    expect(countFacilityOverlaps([q('dayuse', 'pre-open', from - 1)], from, from + HOUR, NOW_MS)).toBe(0);
+  });
+
+  it('words the warning for one and for many, and is empty for none', () => {
+    expect(facilityOverlapWarning(0, true)).toBe('');
+    expect(facilityOverlapWarning(3, true)).toBe(
+      '3 facility waiting rooms are open or open before Mode 2 turns off. People let in by Mode 2 will wait again at those facilities.');
+    expect(facilityOverlapWarning(1, false)).toBe(
+      '1 facility waiting room opens while Mode 2 is on. People let in by Mode 2 will wait again at that facility.');
+  });
+});
+
+describe('Mode2ScheduleComponent facility warning', () => {
+  let component: Mode2ScheduleComponent;
+  const date = '2099-01-05';
+  const queue = (opens: string) =>
+    ({ queueId: `QUEUE#bcparks_1#dayuse#1#${date}`, queueStatus: 'pre-open', openingTime: pacificLocalToIso(`${date}T${opens}`) }) as any;
+
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({ imports: [Mode2ScheduleComponent] })
+      .overrideComponent(Mode2ScheduleComponent, {
+        set: { providers: [{ provide: BsModalService, useValue: { show: jest.fn() } }] },
+      })
+      .overrideProvider(WaitingRoomAdminService, { useValue: {} })
+      .overrideProvider(ToastService, { useValue: { addMessage: jest.fn() } })
+      .compileComponents();
+    component = TestBed.createComponent(Mode2ScheduleComponent).componentInstance;
+    component.openAdd();
+    component.form.patchValue({
+      kind: 'once', date, onAt: '06:55', firstReleaseAt: '07:01', stayOnMinutes: 60, releaseMode: 'auto',
+    });
+  });
+
+  it('warns when a facility queue opens inside the run, and stays quiet outside it', () => {
+    component.queues = [queue('07:30')];
+    expect(component.facilityWarning()).toContain('1 facility waiting room opens while Mode 2 is on');
+    component.queues = [queue('08:30')];
+    expect(component.facilityWarning()).toBe('');
+  });
+
+  it('is quiet until the form can give an off time', () => {
+    component.queues = [queue('07:30')];
+    component.form.patchValue({ stayOnMinutes: null });
+    expect(component.facilityWarning()).toBe('');
+  });
+
+  it('checks a daily schedule on its first run date, skipping skip dates', () => {
+    component.queues = [queue('07:30')];
+    component.form.patchValue({ kind: 'daily', startDate: date });
+    expect(component.facilityWarning()).not.toBe('');
+    component.editing = { skipDates: [date] } as any;
+    expect(component.facilityWarning()).toBe('');
   });
 });

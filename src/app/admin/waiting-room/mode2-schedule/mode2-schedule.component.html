@@ -187,6 +187,10 @@
     </div>
   </div>
 
+  <div *ngIf="facilityWarning()" class="alert alert-warning small py-2" role="status" style="max-width:720px">
+    {{ facilityWarning() }}
+  </div>
+
   <p class="small text-muted">
     <i class="fa-regular fa-clock me-1"></i>Times are Pacific (UTC-7). Mode 2 turns on within a minute of the on time;
     the first release is on the second.

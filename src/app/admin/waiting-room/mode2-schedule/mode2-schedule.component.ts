@@ -2,8 +2,9 @@ import { Component, ElementRef, EventEmitter, Input, Output } from '@angular/cor
 import { CommonModule } from '@angular/common';
 import { ReactiveFormsModule, UntypedFormControl, UntypedFormGroup } from '@angular/forms';
 import { BsModalService } from 'ngx-bootstrap/modal';
+import { DateTime } from 'luxon';
 
-import { Mode2Run, Mode2Schedule, Mode2ScheduleInput, WaitingRoomAdminService } from '../../../services/waiting-room-admin.service';
+import { Mode2Run, Mode2Schedule, Mode2ScheduleInput, QueueSummary, WaitingRoomAdminService } from '../../../services/waiting-room-admin.service';
 import { ToastService, ToastTypes } from '../../../services/toast.service';
 import { ConfirmationModalComponent } from '../../../shared/components/confirmation-modal/confirmation-modal.component';
 import {
@@ -32,6 +33,31 @@ export function nextRunText(s: Mode2Schedule): string {
   const release = s.releaseMode === 'auto' && s.firstReleaseAt ? `, first release ${s.firstReleaseAt}` : '';
   const off = s.nextOffAt ? `, off ${pacificTime(s.nextOffAt)}` : '';
   return `${dayLabel(pacificDateOf(s.nextOnAt))} · on ${pacificTime(s.nextOnAt)}${release}${off}`;
+}
+
+/**
+ * Day-use facility queues a Mode 2 window [from, to) overlaps: open during it, or opening inside it.
+ * Mode 2 is day use only, so backcountry queues never count. Open queues count only when the window has begun.
+ */
+export function countFacilityOverlaps(queues: QueueSummary[], from: number, to: number, now: number = Date.now()): number {
+  return queues.filter(q => {
+    const [, collectionId, activityType] = q.queueId.split('#');
+    if (collectionId === 'MODE2' || activityType === 'backcountryCamp' || q.queueStatus === 'closed') return false;
+    if (q.queueStatus !== 'pre-open') return from <= now;
+    const opens = Date.parse(q.openingTime);
+    return opens < to && (opens >= from || from <= now);
+  }).length;
+}
+
+/** One-line warning for `count` overlapping facility queues; '' when none. `now` = activating now, else a schedule. */
+export function facilityOverlapWarning(count: number, now: boolean): string {
+  if (!count) return '';
+  const many = count > 1;
+  const rooms = many ? `${count} facility waiting rooms` : '1 facility waiting room';
+  const when = now
+    ? `${many ? 'are open or open' : 'is open or opens'} before Mode 2 turns off`
+    : `${many ? 'open' : 'opens'} while Mode 2 is on`;
+  return `${rooms} ${when}. People let in by Mode 2 will wait again at ${many ? 'those facilities' : 'that facility'}.`;
 }
 
 /** Field → message for the schedule form; empty when valid. */
@@ -92,6 +118,7 @@ function editableFields(s: Mode2Schedule): Mode2ScheduleInput {
 export class Mode2ScheduleComponent {
   @Input() schedules: Mode2Schedule[] = [];
   @Input() runs: Mode2Run[] = [];
+  @Input() queues: QueueSummary[] = [];
   /** Asks the parent to load schedules and runs again. */
   @Output() changed = new EventEmitter<void>();
   @Output() editingChange = new EventEmitter<boolean>();
@@ -152,6 +179,33 @@ export class Mode2ScheduleComponent {
     if (isNaN(from) || !v.stayOnMinutes) return '';
     const end = from + Number(v.stayOnMinutes);
     return end < 24 * 60 ? minutesToHm(end) : '';
+  }
+
+  /** [on, off) of the form's next run as epoch ms, or null until the form gives a complete one. Skip dates are honoured. */
+  private nextRunWindow(): [number, number] | null {
+    const v = this.form.value;
+    const off = this.formOffAt();
+    if (!off || isNaN(hmToMinutes(v.onAt))) return null;
+    let date: string = v.kind === 'once' ? v.date : (v.startDate || pacificToday());
+    const now = Date.now();
+    if (v.kind === 'daily') {
+      if (date < pacificToday()) date = pacificToday();
+      const skips = this.editing?.skipDates ?? [];
+      // A day whose on time has passed, or that is skipped, is not the next run.
+      while (skips.includes(date) || Date.parse(pacificLocalToIso(`${date}T${v.onAt}`) ?? '') <= now) {
+        date = DateTime.fromISO(date).plus({ days: 1 }).toFormat('yyyy-LL-dd');
+      }
+      if (v.endDate && date > v.endDate) return null;
+    }
+    const on = Date.parse(pacificLocalToIso(`${date}T${v.onAt}`) ?? '');
+    const end = Date.parse(pacificLocalToIso(`${date}T${off}`) ?? '');
+    return isNaN(on) || isNaN(end) ? null : [on, end];
+  }
+
+  /** Warning when the form's next run overlaps a facility queue's opening time; '' when none or incomplete. */
+  facilityWarning(): string {
+    const w = this.nextRunWindow();
+    return w ? facilityOverlapWarning(countFacilityOverlaps(this.queues, w[0], w[1]), false) : '';
   }
 
   openAdd(): void {
