@@ -92,6 +92,26 @@ export interface Mode2Run {
 
 const SCHEDULES_PATH = 'waiting-room/mode2/schedules';
 
+export type Offering = 'dayuse' | 'backcountry';
+
+export const OFFERING_NAMES: Record<Offering, string> = { dayuse: 'Day use', backcountry: 'Backcountry' };
+
+// Day use kept its id from before Mode 2 was per offering, hence "global".
+const MODE2_QUEUE_PREFIX: Record<Offering, string> = {
+  dayuse: 'QUEUE#MODE2#global#',
+  backcountry: 'QUEUE#MODE2#backcountry#',
+};
+
+/** The API's rule: backcountryCamp is backcountry, every other activity type is day use. */
+export function offeringFor(activityType: string): Offering {
+  return activityType === 'backcountryCamp' ? 'backcountry' : 'dayuse';
+}
+
+/** The offering's active (releasing) Mode 2 queue in `queues`, or null. */
+export function findMode2Queue(queues: QueueSummary[], offering: Offering): QueueSummary | null {
+  return queues.find(q => q.queueId.startsWith(MODE2_QUEUE_PREFIX[offering]) && q.queueStatus === 'releasing') ?? null;
+}
+
 @Injectable({ providedIn: 'root' })
 export class WaitingRoomAdminService {
   constructor(private apiService: ApiService) {}
@@ -119,8 +139,8 @@ export class WaitingRoomAdminService {
     return resp?.data;
   }
 
-  async toggleMode2(active: boolean, options?: Mode2Options): Promise<any> {
-    const payload: any = { active };
+  async toggleMode2(offering: Offering, active: boolean, options?: Mode2Options): Promise<any> {
+    const payload: any = { active, offering };
     if (active && options) {
       if (options.batchSize != null) payload.batchSize = options.batchSize;
       if (options.releaseIntervalSeconds != null) payload.releaseIntervalSeconds = options.releaseIntervalSeconds;
@@ -132,25 +152,19 @@ export class WaitingRoomAdminService {
     return resp?.data;
   }
 
-  /** Returns the active Mode 2 queue (releasing state, queueId starts with QUEUE#MODE2), or null. */
-  async getMode2Queue(): Promise<QueueSummary | null> {
-    const queues = await this.listQueues();
-    return queues.find(q => q.queueId.startsWith('QUEUE#MODE2') && q.queueStatus === 'releasing') ?? null;
-  }
-
-  /** Manually release one batch from the active Mode 2 queue. Returns admitted count. */
-  async releaseMode2Batch(): Promise<{ admitted: number }> {
-    const resp: any = await lastValueFrom(this.apiService.post('waiting-room/mode2/release', {}));
+  /** Manually release one batch from the offering's active Mode 2 queue. Returns admitted count. */
+  async releaseMode2Batch(offering: Offering): Promise<{ admitted: number }> {
+    const resp: any = await lastValueFrom(this.apiService.post('waiting-room/mode2/release', { offering }));
     return { admitted: resp?.data?.admitted ?? 0 };
   }
 
-  async listSchedules(): Promise<{ schedules: Mode2Schedule[]; runs: Mode2Run[] }> {
-    const resp: any = await lastValueFrom(this.apiService.get(SCHEDULES_PATH));
+  async listSchedules(offering: Offering): Promise<{ schedules: Mode2Schedule[]; runs: Mode2Run[] }> {
+    const resp: any = await lastValueFrom(this.apiService.get(SCHEDULES_PATH, { offering }));
     return { schedules: resp?.data?.schedules ?? [], runs: resp?.data?.runs ?? [] };
   }
 
-  async createSchedule(input: Mode2ScheduleInput): Promise<Mode2Schedule> {
-    const resp: any = await lastValueFrom(this.apiService.post(SCHEDULES_PATH, input));
+  async createSchedule(offering: Offering, input: Mode2ScheduleInput): Promise<Mode2Schedule> {
+    const resp: any = await lastValueFrom(this.apiService.post(SCHEDULES_PATH, { ...input, offering }));
     return resp?.data?.schedule;
   }
 

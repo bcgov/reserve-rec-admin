@@ -21,13 +21,23 @@
 
   <ng-container *ngIf="!loading">
 
+    <!-- Mode 2 is separate per offering; the switch shows both states so neither goes unnoticed. -->
+    <div class="btn-group mb-2" role="group" aria-label="Offering for Mode 2">
+      <button *ngFor="let o of offerings" type="button" class="btn btn-sm"
+              [class.btn-primary]="o === offering" [class.btn-outline-primary]="o !== offering"
+              [attr.aria-pressed]="o === offering" [disabled]="scheduleEditing || mode2Saving || mode2Releasing"
+              (click)="selectOffering(o)">
+        {{ offeringName(o) }} · <span [class.fw-bold]="isMode2On(o)">{{ isMode2On(o) ? 'On' : 'Off' }}</span>
+      </button>
+    </div>
+
     <!-- Mode 2: Full-Site Gating -->
     <div class="card mb-4" [class.border-warning]="mode2Active">
       <div class="card-body">
         <div class="d-flex align-items-start justify-content-between">
           <div class="flex-grow-1">
             <h5 class="card-title mb-1">
-              <i class="fa-solid fa-shield-halved me-2"></i>Full-Site Gating (Mode 2)
+              <i class="fa-solid fa-shield-halved me-2"></i>Full-Site Gating (Mode 2) · {{ offeringName() }}
               <span *ngIf="mode2Active" class="badge bg-warning text-dark ms-2">ACTIVE</span>
             </h5>
             <p class="card-text text-muted mb-2 small">
@@ -179,6 +189,7 @@
         </p>
 
         <app-mode2-schedule class="d-block border-top mt-3 pt-3" [schedules]="schedules" [runs]="runs" [queues]="queues"
+                            [offering]="offering"
                             (changed)="loadSchedules()" (editingChange)="scheduleEditing = $event"></app-mode2-schedule>
       </div>
     </div>

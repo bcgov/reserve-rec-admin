@@ -4,7 +4,8 @@ import { FormsModule, ReactiveFormsModule, UntypedFormArray, UntypedFormControl,
 import { BsModalService } from 'ngx-bootstrap/modal';
 
 import {
-  WaitingRoomAdminService, QueueSummary, QueueMetrics, OpeningTimeEntry, Mode2Schedule, Mode2Run,
+  WaitingRoomAdminService, QueueSummary, QueueMetrics, OpeningTimeEntry, Mode2Schedule, Mode2Run, OFFERING_NAMES, Offering,
+  findMode2Queue,
 } from '../../services/waiting-room-admin.service';
 import { ToastService, ToastTypes } from '../../services/toast.service';
 import { ConfirmationModalComponent } from '../../shared/components/confirmation-modal/confirmation-modal.component';
@@ -23,6 +24,8 @@ const MODE2_MAX_FIRST_RELEASE_MS = 24 * 60 * 60 * 1000;
 })
 export class WaitingRoomAdminComponent implements OnInit {
   loading = true;
+  offering: Offering = 'dayuse';
+  readonly offerings: Offering[] = ['dayuse', 'backcountry'];
   mode2Active = false;
   mode2Saving = false;
   mode2Releasing = false;
@@ -77,7 +80,7 @@ export class WaitingRoomAdminComponent implements OnInit {
   async loadQueues(): Promise<void> {
     try {
       this.queues = await this.wrService.listQueues();
-      this.mode2Queue = await this.wrService.getMode2Queue();
+      this.mode2Queue = findMode2Queue(this.queues, this.offering);
       this.mode2Active = this.mode2Queue !== null;
     } catch {
       this.toastService.addMessage('Failed to load queues', 'Error', ToastTypes.ERROR);
@@ -85,8 +88,12 @@ export class WaitingRoomAdminComponent implements OnInit {
   }
 
   async loadSchedules(): Promise<void> {
+    const offering = this.offering;
     try {
-      ({ schedules: this.schedules, runs: this.runs } = await this.wrService.listSchedules());
+      const { schedules, runs } = await this.wrService.listSchedules(offering);
+      if (offering !== this.offering) return; // switched while loading
+      this.schedules = schedules;
+      this.runs = runs;
     } catch {
       this.toastService.addMessage('Failed to load Mode 2 schedules', 'Error', ToastTypes.ERROR);
     }
@@ -94,7 +101,36 @@ export class WaitingRoomAdminComponent implements OnInit {
 
   // ── Mode 2 ────────────────────────────────────────────────────────────────
 
+  offeringName(offering: Offering = this.offering): string {
+    return OFFERING_NAMES[offering];
+  }
+
+  /** From the queue list, so the switch shows both offerings' state whichever is selected. */
+  isMode2On(offering: Offering): boolean {
+    return findMode2Queue(this.queues, offering) !== null;
+  }
+
+  async selectOffering(offering: Offering): Promise<void> {
+    if (offering === this.offering) return;
+    this.offering = offering;
+    this.mode2BatchSize = 50;
+    this.mode2IntervalMinutes = 5;
+    this.mode2ReleaseMode = 'auto';
+    this.mode2FirstReleaseAt = '';
+    this.mode2FirstReleaseError = '';
+    this.mode2StayOnMinutes = null;
+    this.mode2StayOnError = '';
+    // Show what the last queue list says until the reload lands, rather than the other offering's state.
+    this.mode2Queue = findMode2Queue(this.queues, offering);
+    this.mode2Active = this.mode2Queue !== null;
+    this.schedules = [];
+    this.runs = [];
+    await this.load();
+  }
+
   async toggleMode2(): Promise<void> {
+    const offering = this.offering;
+    const name = this.offeringName(offering).toLowerCase();
     const next = !this.mode2Active;
     let firstReleaseAt: string | undefined;
     if (next) {
@@ -105,15 +141,15 @@ export class WaitingRoomAdminComponent implements OnInit {
     }
     const firstReleaseNote = firstReleaseAt ? ` The first batch goes out at ${pacificDayTime(firstReleaseAt)}.` : '';
     const offNote = ` It turns off at ${pacificDayTime(this.manualOffAt())} (Pacific).`;
-    const overlap = next ? facilityOverlapWarning(countFacilityOverlaps(this.queues, Date.now(), Date.parse(this.manualOffAt())), true) : '';
+    const overlap = next ? facilityOverlapWarning(countFacilityOverlaps(this.queues, offering, Date.now(), Date.parse(this.manualOffAt())), true) : '';
     const overlapNote = overlap ? ` ${overlap}` : '';
     const scheduleNote = this.schedules.some(s => s.enabled) ? ' Scheduled runs still happen.' : '';
     const modalRef = this.modalService.show(ConfirmationModalComponent, {
       initialState: {
-        title: next ? 'Activate Full-Site Gating (Mode 2)' : 'Deactivate Full-Site Gating',
+        title: next ? `Turn on Mode 2 for ${name}?` : `Turn off Mode 2 for ${name}?`,
         body: next
-          ? `All visitors without an admission token will be queued. Batches of ${this.mode2BatchSize} will be admitted every ${this.mode2IntervalMinutes} minute(s).${firstReleaseNote}${offNote}${overlapNote} Activate?`
-          : `Normal browsing will resume.${scheduleNote} Deactivate Mode 2?`,
+          ? `All ${name} visitors without an admission token will be queued. Batches of ${this.mode2BatchSize} will be admitted every ${this.mode2IntervalMinutes} minute(s).${firstReleaseNote}${offNote}${overlapNote} Activate?`
+          : `Normal ${name} browsing will resume.${scheduleNote} Deactivate Mode 2 for ${name}?`,
         confirmText: next ? 'Activate' : 'Deactivate',
         confirmClass: next ? 'btn btn-warning' : 'btn btn-primary',
       },
@@ -122,7 +158,7 @@ export class WaitingRoomAdminComponent implements OnInit {
       modalRef.hide();
       this.mode2Saving = true;
       try {
-        const result = await this.wrService.toggleMode2(next, next ? {
+        await this.wrService.toggleMode2(offering, next, next ? {
           batchSize: this.mode2BatchSize,
           // The interval field is hidden in manual mode, so a cleared one must not fail validation there.
           releaseIntervalSeconds: (this.mode2ReleaseMode === 'manual' ? this.mode2IntervalMinutes || 5 : this.mode2IntervalMinutes) * 60,
@@ -133,20 +169,14 @@ export class WaitingRoomAdminComponent implements OnInit {
         this.mode2Active = next;
         this.mode2FirstReleaseAt = '';
         this.mode2StayOnMinutes = null;
-        if (next && result?.queueId) {
-          // Reload to get the fresh Mode 2 queue record
-          this.mode2Queue = await this.wrService.getMode2Queue();
-        } else {
-          this.mode2Queue = null;
-        }
         this.toastService.addMessage(
-          next ? 'Mode 2 activated — all traffic queued' : 'Mode 2 deactivated',
+          next ? `Mode 2 activated for ${name} — all traffic queued` : `Mode 2 deactivated for ${name}`,
           'Success',
           ToastTypes.SUCCESS,
         );
         await this.loadQueues();
       } catch {
-        this.toastService.addMessage('Failed to toggle Mode 2', 'Error', ToastTypes.ERROR);
+        this.toastService.addMessage(`Failed to toggle Mode 2 for ${name}`, 'Error', ToastTypes.ERROR);
       } finally {
         this.mode2Saving = false;
       }
@@ -225,15 +255,15 @@ export class WaitingRoomAdminComponent implements OnInit {
   async releaseMode2(): Promise<void> {
     this.mode2Releasing = true;
     try {
-      const { admitted } = await this.wrService.releaseMode2Batch();
+      const { admitted } = await this.wrService.releaseMode2Batch(this.offering);
       this.toastService.addMessage(
         admitted > 0 ? `Released ${admitted} user(s)` : 'No users admitted (queue empty or all slots filled)',
         'Success',
         ToastTypes.SUCCESS,
       );
-      this.mode2Queue = await this.wrService.getMode2Queue();
+      await this.loadQueues();
     } catch {
-      this.toastService.addMessage('Failed to release batch', 'Error', ToastTypes.ERROR);
+      this.toastService.addMessage(`Failed to release a ${this.offeringName().toLowerCase()} batch`, 'Error', ToastTypes.ERROR);
     } finally {
       this.mode2Releasing = false;
     }

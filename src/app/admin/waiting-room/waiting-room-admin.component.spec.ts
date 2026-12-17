@@ -11,6 +11,7 @@ describe('WaitingRoomAdminComponent Mode 2 activation', () => {
   let component: WaitingRoomAdminComponent;
   let wrService: any;
   let modalBody: string;
+  let modalTitle: string;
   let confirm: EventEmitter<void>;
 
   const HOUR = 3600 * 1000;
@@ -23,13 +24,13 @@ describe('WaitingRoomAdminComponent Mode 2 activation', () => {
     modalBody = '';
     wrService = {
       listQueues: jest.fn().mockResolvedValue([]),
-      getMode2Queue: jest.fn().mockResolvedValue(null),
       toggleMode2: jest.fn().mockResolvedValue({}),
       listSchedules: jest.fn().mockResolvedValue({ schedules: [], runs: [] }),
     };
     const modalService = {
       show: jest.fn((_c: any, cfg: any) => {
         modalBody = cfg.initialState.body;
+        modalTitle = cfg.initialState.title;
         return { hide: jest.fn(), content: { confirmButton: confirm } };
       }),
     };
@@ -75,13 +76,13 @@ describe('WaitingRoomAdminComponent Mode 2 activation', () => {
     const iso = new Date(`${value}:00-07:00`).toISOString();
     expect(component.mode2FirstReleaseError).toBe('');
     expect(modalBody).toContain('The first batch goes out at');
-    expect(wrService.toggleMode2).toHaveBeenCalledWith(true, expect.objectContaining({ firstReleaseAt: iso }));
+    expect(wrService.toggleMode2).toHaveBeenCalledWith('dayuse', true, expect.objectContaining({ firstReleaseAt: iso }));
   });
 
   it('activates without a first release time when the field is empty', async () => {
     await activate();
     expect(modalBody).not.toContain('first batch');
-    expect(wrService.toggleMode2.mock.calls[0][1].firstReleaseAt).toBeUndefined();
+    expect(wrService.toggleMode2.mock.calls[0][2].firstReleaseAt).toBeUndefined();
   });
 
   it('ignores the field in manual mode, even with an invalid value', async () => {
@@ -89,7 +90,7 @@ describe('WaitingRoomAdminComponent Mode 2 activation', () => {
     component.mode2FirstReleaseAt = localValue(-HOUR);
     await activate();
     expect(component.mode2FirstReleaseError).toBe('');
-    expect(wrService.toggleMode2.mock.calls[0][1].firstReleaseAt).toBeUndefined();
+    expect(wrService.toggleMode2.mock.calls[0][2].firstReleaseAt).toBeUndefined();
   });
 
   it('requires Stay on for and never calls the API without it', async () => {
@@ -108,7 +109,7 @@ describe('WaitingRoomAdminComponent Mode 2 activation', () => {
     await activate();
     expect(modalBody).toContain(`turns off at`);
     expect(modalBody).toContain(off);
-    expect(wrService.toggleMode2).toHaveBeenCalledWith(true, expect.objectContaining({ stayOnMinutes: 60 }));
+    expect(wrService.toggleMode2).toHaveBeenCalledWith('dayuse', true, expect.objectContaining({ stayOnMinutes: 60 }));
   });
 
   it('counts the off time from now when there is no first release', () => {
@@ -161,6 +162,48 @@ describe('WaitingRoomAdminComponent Mode 2 activation', () => {
     });
   });
 
+  it('reloads the queue list after a release, so the card and the switch agree', async () => {
+    component.mode2Active = true;
+    wrService.releaseMode2Batch = jest.fn().mockResolvedValue({ admitted: 0 });
+    await component.releaseMode2();
+    expect(wrService.releaseMode2Batch).toHaveBeenCalledWith('dayuse');
+    expect(component.mode2Active).toBe(false);
+  });
+
+  describe('offering switch', () => {
+    it("switching reloads that offering's Mode 2 queue and schedules and clears the form", async () => {
+      component.mode2BatchSize = 200;
+      wrService.listQueues.mockResolvedValue([
+        { queueId: 'QUEUE#MODE2#global#1#2026-12-17', queueStatus: 'releasing' },
+        { queueId: 'QUEUE#MODE2#backcountry#1#2026-12-17', queueStatus: 'releasing', autoOffAt: 'bc' },
+      ]);
+      await component.selectOffering('backcountry');
+      expect(component.mode2Active).toBe(true);
+      expect(component.mode2Queue?.['autoOffAt']).toBe('bc');
+      expect(wrService.listSchedules).toHaveBeenLastCalledWith('backcountry');
+      expect(component.mode2BatchSize).toBe(50);
+      expect(component.mode2StayOnMinutes).toBeNull();
+    });
+
+    it('turns on Mode 2 for the selected offering and names it in the confirm', async () => {
+      await component.selectOffering('backcountry');
+      component.mode2StayOnMinutes = 60;
+      await activate();
+      expect(modalTitle).toBe('Turn on Mode 2 for backcountry?');
+      expect(wrService.toggleMode2).toHaveBeenCalledWith('backcountry', true, expect.anything());
+    });
+
+    it('ignores a load for the offering the admin has since switched away from', async () => {
+      let resolveOld!: (v: any) => void;
+      wrService.listSchedules.mockReturnValueOnce(new Promise(r => { resolveOld = r; }));
+      const oldLoad = component.loadSchedules();
+      await component.selectOffering('backcountry');
+      resolveOld({ schedules: [{ scheduleId: 'dayuse-1' }], runs: [] });
+      await oldLoad;
+      expect(component.schedules).toEqual([]);
+    });
+  });
+
   describe('create queues toast', () => {
     let toast: any;
     beforeEach(() => {
@@ -187,5 +230,25 @@ describe('WaitingRoomAdminComponent Mode 2 activation', () => {
       await component.submitCreate();
       expect(toast.addMessage).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe('WaitingRoomAdminComponent offering switch', () => {
+  it("labels each button with that offering's Mode 2 state and marks the selected one pressed", async () => {
+    const wrService = {
+      listQueues: jest.fn().mockResolvedValue([{ queueId: 'QUEUE#MODE2#backcountry#1#2026-12-17', queueStatus: 'releasing' }]),
+      listSchedules: jest.fn().mockResolvedValue({ schedules: [], runs: [] }),
+    };
+    await TestBed.configureTestingModule({ imports: [WaitingRoomAdminComponent] })
+      .overrideComponent(WaitingRoomAdminComponent, { set: { providers: [{ provide: BsModalService, useValue: {} }] } })
+      .overrideProvider(WaitingRoomAdminService, { useValue: wrService })
+      .overrideProvider(ToastService, { useValue: { addMessage: jest.fn() } })
+      .compileComponents();
+    const fixture = TestBed.createComponent(WaitingRoomAdminComponent);
+    await fixture.componentInstance.ngOnInit();
+    fixture.detectChanges();
+    const buttons = [...fixture.nativeElement.querySelectorAll('[role="group"] button')] as HTMLButtonElement[];
+    expect(buttons.map(b => b.textContent!.replace(/\s+/g, ' ').trim())).toEqual(['Day use · Off', 'Backcountry · On']);
+    expect(buttons.map(b => b.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
   });
 });

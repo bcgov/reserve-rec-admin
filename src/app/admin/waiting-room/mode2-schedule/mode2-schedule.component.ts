@@ -1,10 +1,12 @@
-import { Component, ElementRef, EventEmitter, Input, Output } from '@angular/core';
+import { Component, ElementRef, EventEmitter, Input, OnChanges, Output, SimpleChanges } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ReactiveFormsModule, UntypedFormControl, UntypedFormGroup } from '@angular/forms';
 import { BsModalService } from 'ngx-bootstrap/modal';
 import { DateTime } from 'luxon';
 
-import { Mode2Run, Mode2Schedule, Mode2ScheduleInput, QueueSummary, WaitingRoomAdminService } from '../../../services/waiting-room-admin.service';
+import {
+  Mode2Run, Mode2Schedule, Mode2ScheduleInput, OFFERING_NAMES, Offering, QueueSummary, WaitingRoomAdminService, offeringFor,
+} from '../../../services/waiting-room-admin.service';
 import { ToastService, ToastTypes } from '../../../services/toast.service';
 import { ConfirmationModalComponent } from '../../../shared/components/confirmation-modal/confirmation-modal.component';
 import {
@@ -36,13 +38,15 @@ export function nextRunText(s: Mode2Schedule): string {
 }
 
 /**
- * Day-use facility queues a Mode 2 window [from, to) overlaps: open during it, or opening inside it.
- * Mode 2 is day use only, so backcountry queues never count. Open queues count only when the window has begun.
+ * The offering's facility queues a Mode 2 window [from, to) overlaps: open during it, or opening inside it.
+ * Each offering's Mode 2 gates only its own site. Open queues count only when the window has begun.
  */
-export function countFacilityOverlaps(queues: QueueSummary[], from: number, to: number, now: number = Date.now()): number {
+export function countFacilityOverlaps(
+  queues: QueueSummary[], offering: Offering, from: number, to: number, now: number = Date.now(),
+): number {
   return queues.filter(q => {
     const [, collectionId, activityType] = q.queueId.split('#');
-    if (collectionId === 'MODE2' || activityType === 'backcountryCamp' || q.queueStatus === 'closed') return false;
+    if (collectionId === 'MODE2' || offeringFor(activityType) !== offering || q.queueStatus === 'closed') return false;
     if (q.queueStatus !== 'pre-open') return from <= now;
     const opens = Date.parse(q.openingTime);
     return opens < to && (opens >= from || from <= now);
@@ -115,10 +119,11 @@ function editableFields(s: Mode2Schedule): Mode2ScheduleInput {
   imports: [CommonModule, ReactiveFormsModule],
   templateUrl: './mode2-schedule.component.html',
 })
-export class Mode2ScheduleComponent {
+export class Mode2ScheduleComponent implements OnChanges {
   @Input() schedules: Mode2Schedule[] = [];
   @Input() runs: Mode2Run[] = [];
   @Input() queues: QueueSummary[] = [];
+  @Input() offering: Offering = 'dayuse';
   /** Asks the parent to load schedules and runs again. */
   @Output() changed = new EventEmitter<void>();
   @Output() editingChange = new EventEmitter<boolean>();
@@ -156,6 +161,10 @@ export class Mode2ScheduleComponent {
     private modalService: BsModalService,
     private host: ElementRef<HTMLElement>,
   ) {}
+
+  ngOnChanges(changes: SimpleChanges): void {
+    if (changes['offering']) this.conflict = false;
+  }
 
   get errors(): Record<string, string> {
     return scheduleErrors(this.form.value);
@@ -205,7 +214,7 @@ export class Mode2ScheduleComponent {
   /** Warning when the form's next run overlaps a facility queue's opening time; '' when none or incomplete. */
   facilityWarning(): string {
     const w = this.nextRunWindow();
-    return w ? facilityOverlapWarning(countFacilityOverlaps(this.queues, w[0], w[1]), false) : '';
+    return w ? facilityOverlapWarning(countFacilityOverlaps(this.queues, this.offering, w[0], w[1]), false) : '';
   }
 
   openAdd(): void {
@@ -273,7 +282,7 @@ export class Mode2ScheduleComponent {
       if (this.editing) {
         await this.wrService.updateSchedule(this.editing.scheduleId, { ...this.formInput(), updatedAt: this.editing.updatedAt });
       } else {
-        await this.wrService.createSchedule(this.formInput());
+        await this.wrService.createSchedule(this.offering, this.formInput());
       }
       this.toastService.addMessage('Schedule saved', 'Success', ToastTypes.SUCCESS);
       this.close();
@@ -336,7 +345,7 @@ export class Mode2ScheduleComponent {
     const modalRef = this.modalService.show(ConfirmationModalComponent, {
       initialState: {
         title: 'Delete Schedule',
-        body: `Delete "${scheduleTitle(s)}"? If it already turned Mode 2 on today, Mode 2 still turns off at its set time.`,
+        body: `Delete the ${OFFERING_NAMES[this.offering].toLowerCase()} schedule "${scheduleTitle(s)}"? If it already turned Mode 2 on today, Mode 2 still turns off at its set time.`,
         confirmText: 'Delete',
         confirmClass: 'btn btn-danger',
       },
