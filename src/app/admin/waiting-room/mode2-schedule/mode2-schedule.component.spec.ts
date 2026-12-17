@@ -1,3 +1,4 @@
+import { SimpleChange } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { BsModalService } from 'ngx-bootstrap/modal';
 import { Mode2ScheduleComponent, countFacilityOverlaps, facilityOverlapWarning, nextRunText, scheduleErrors } from './mode2-schedule.component';
@@ -109,13 +110,14 @@ describe('Mode2ScheduleComponent', () => {
     expect(wrService.createSchedule).not.toHaveBeenCalled();
   });
 
-  it('creates a daily schedule with no end date and no firstReleaseAt in manual mode', async () => {
+  it('creates a daily schedule for its offering with no end date and no firstReleaseAt in manual mode', async () => {
     const changed = jest.fn();
     component.changed.subscribe(changed);
+    component.offering = 'backcountry';
     component.openAdd();
     component.form.patchValue({ startDate: '2099-01-01', onAt: '06:55', stayOnMinutes: 30, releaseMode: 'manual', intervalMinutes: null });
     await component.save();
-    expect(wrService.createSchedule).toHaveBeenCalledWith({
+    expect(wrService.createSchedule).toHaveBeenCalledWith('backcountry', {
       kind: 'daily', startDate: '2099-01-01', endDate: null, skipDates: [], onAt: '06:55', stayOnMinutes: 30,
       batchSize: 50, releaseIntervalSeconds: 300, releaseMode: 'manual', enabled: true,
     });
@@ -139,6 +141,12 @@ describe('Mode2ScheduleComponent', () => {
     expect(component.conflict).toBe(true);
     expect(component.formOpen).toBe(true);
     expect(toast.addMessage).not.toHaveBeenCalled();
+  });
+
+  it("clears the reload message when the offering changes, since it was about the other offering's schedule", () => {
+    component.conflict = true;
+    component.ngOnChanges({ offering: new SimpleChange('dayuse', 'backcountry', false) });
+    expect(component.conflict).toBe(false);
   });
 
   it('shows the API message on a 400', async () => {
@@ -215,27 +223,37 @@ describe('facility overlap', () => {
       q('dayuse', 'closed', NOW_MS - HOUR),
       q('dayuse', 'releasing', NOW_MS - HOUR, 'MODE2'),
     ];
-    expect(countFacilityOverlaps(queues, NOW_MS, NOW_MS + HOUR, NOW_MS)).toBe(2);
+    expect(countFacilityOverlaps(queues, 'dayuse', NOW_MS, NOW_MS + HOUR, NOW_MS)).toBe(2);
     // A future window does not count queues that are open now.
-    expect(countFacilityOverlaps(queues, NOW_MS + 5 * HOUR, NOW_MS + 6 * HOUR, NOW_MS)).toBe(0);
+    expect(countFacilityOverlaps(queues, 'dayuse', NOW_MS + 5 * HOUR, NOW_MS + 6 * HOUR, NOW_MS)).toBe(0);
+  });
+
+  it('counts only backcountry queues for backcountry', () => {
+    const queues = [
+      q('backcountryCamp', 'releasing', NOW_MS - HOUR),
+      q('dayuse', 'releasing', NOW_MS - HOUR),
+      q('frontcountryCamp', 'pre-open', NOW_MS + 10 * 60_000),
+      q('backcountry', 'releasing', NOW_MS - HOUR, 'MODE2'),
+    ];
+    expect(countFacilityOverlaps(queues, 'backcountry', NOW_MS, NOW_MS + HOUR, NOW_MS)).toBe(1);
   });
 
   it('counts a pre-open queue only when it opens before the window ends', () => {
     const queues = [q('dayuse', 'pre-open', NOW_MS + 30 * 60_000), q('dayuse', 'pre-open', NOW_MS + 3 * HOUR)];
-    expect(countFacilityOverlaps(queues, NOW_MS, NOW_MS + HOUR, NOW_MS)).toBe(1);
+    expect(countFacilityOverlaps(queues, 'dayuse', NOW_MS, NOW_MS + HOUR, NOW_MS)).toBe(1);
   });
 
   it('counts a pre-open queue that is already open-able when Mode 2 turns on now, not for a later window', () => {
     const queues = [q('dayuse', 'pre-open', NOW_MS - HOUR)];
-    expect(countFacilityOverlaps(queues, NOW_MS, NOW_MS + HOUR, NOW_MS)).toBe(1);
-    expect(countFacilityOverlaps(queues, NOW_MS + 5 * HOUR, NOW_MS + 6 * HOUR, NOW_MS)).toBe(0);
+    expect(countFacilityOverlaps(queues, 'dayuse', NOW_MS, NOW_MS + HOUR, NOW_MS)).toBe(1);
+    expect(countFacilityOverlaps(queues, 'dayuse', NOW_MS + 5 * HOUR, NOW_MS + 6 * HOUR, NOW_MS)).toBe(0);
   });
 
   it('counts a pre-open queue opening inside a later window, not at its end', () => {
     const from = NOW_MS + 5 * HOUR;
-    expect(countFacilityOverlaps([q('dayuse', 'pre-open', from + 10 * 60_000)], from, from + HOUR, NOW_MS)).toBe(1);
-    expect(countFacilityOverlaps([q('dayuse', 'pre-open', from + HOUR)], from, from + HOUR, NOW_MS)).toBe(0);
-    expect(countFacilityOverlaps([q('dayuse', 'pre-open', from - 1)], from, from + HOUR, NOW_MS)).toBe(0);
+    expect(countFacilityOverlaps([q('dayuse', 'pre-open', from + 10 * 60_000)], 'dayuse', from, from + HOUR, NOW_MS)).toBe(1);
+    expect(countFacilityOverlaps([q('dayuse', 'pre-open', from + HOUR)], 'dayuse', from, from + HOUR, NOW_MS)).toBe(0);
+    expect(countFacilityOverlaps([q('dayuse', 'pre-open', from - 1)], 'dayuse', from, from + HOUR, NOW_MS)).toBe(0);
   });
 
   it('words the warning for one and for many, and is empty for none', () => {
@@ -272,6 +290,12 @@ describe('Mode2ScheduleComponent facility warning', () => {
     component.queues = [queue('07:30')];
     expect(component.facilityWarning()).toContain('1 facility waiting room opens while Mode 2 is on');
     component.queues = [queue('08:30')];
+    expect(component.facilityWarning()).toBe('');
+  });
+
+  it("counts only the selected offering's facility queues", () => {
+    component.queues = [queue('07:30')];
+    component.offering = 'backcountry';
     expect(component.facilityWarning()).toBe('');
   });
 
