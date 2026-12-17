@@ -1,0 +1,201 @@
+<div *ngIf="conflict" class="alert alert-warning d-flex align-items-center justify-content-between" role="alert">
+  <span>Someone else changed this schedule since you loaded it. Reload to see their change, then try again.</span>
+  <button type="button" class="btn btn-sm btn-outline-primary ms-3" (click)="reload()">Reload</button>
+</div>
+
+<!-- List -->
+<ng-container *ngIf="!formOpen">
+  <div class="d-flex align-items-center justify-content-between mb-2">
+    <h6 class="mb-0 fw-bold"><i class="fa-regular fa-calendar me-2"></i>Schedule</h6>
+    <button type="button" class="btn btn-sm btn-outline-primary" (click)="openAdd()">
+      <i class="fa-solid fa-plus me-1"></i>Add schedule
+    </button>
+  </div>
+
+  <p *ngIf="schedules.length === 0" class="text-muted small mb-0 border-top pt-2">
+    No schedules. Add one to turn Mode 2 on and off without anyone at the keyboard.
+  </p>
+
+  <div *ngFor="let s of schedules" class="border-top py-2 d-flex flex-column flex-md-row align-items-md-start justify-content-between gap-2">
+    <div>
+      <div>
+        <span class="fw-bold">{{ scheduleTitle(s) }}</span>
+        <span *ngIf="s.kind === 'daily'" class="text-muted">
+          · {{ s.endDate ? 'until ' + dayLabel(s.endDate) : 'no end date' }}
+        </span>
+        <span *ngIf="replacesDaily(s)" class="badge bg-info-subtle text-dark ms-2">replaces daily on this date</span>
+        <span *ngIf="!s.enabled" class="badge bg-secondary ms-2">Paused</span>
+      </div>
+      <div class="small">{{ ruleText(s) }}</div>
+      <div class="small text-muted mt-1">
+        <ng-container *ngIf="s.enabled && nextRunText(s); else noRun">Next: {{ nextRunText(s) }}</ng-container>
+        <ng-template #noRun>No upcoming run</ng-template>
+      </div>
+      <div *ngIf="upcomingSkips(s).length" class="small text-muted mt-1">
+        Skips:
+        <span *ngFor="let d of upcomingSkips(s)" class="badge rounded-pill border text-dark fw-normal me-1">
+          {{ dayLabel(d) }}
+          <button type="button" class="btn-close btn-close-sm ms-1 align-middle" style="font-size:0.55rem"
+                  [disabled]="busy[s.scheduleId]" (click)="unskip(s, d)"
+                  [attr.aria-label]="'Run again on ' + dayLabel(d)"></button>
+        </span>
+      </div>
+    </div>
+    <div class="d-flex flex-wrap gap-1 flex-shrink-0">
+      <button *ngIf="s.enabled && nextDate(s)" type="button" class="btn btn-sm btn-outline-primary"
+              [disabled]="busy[s.scheduleId]" (click)="skipNext(s)">Skip {{ dayLabel(nextDate(s)) }}</button>
+      <ng-container *ngIf="!isSpent(s)">
+      <button type="button" class="btn btn-sm btn-outline-primary" [disabled]="busy[s.scheduleId]" (click)="togglePause(s)">
+        {{ s.enabled ? 'Pause' : 'Resume' }}
+      </button>
+      <button type="button" class="btn btn-sm btn-outline-primary" [disabled]="busy[s.scheduleId]" (click)="openEdit(s)"
+              [attr.aria-label]="'Edit ' + scheduleTitle(s)" title="Edit">
+        <i class="fa-solid fa-pen"></i>
+      </button>
+      </ng-container>
+      <button type="button" class="btn btn-sm btn-outline-danger" [disabled]="busy[s.scheduleId]" (click)="remove(s)"
+              [attr.aria-label]="'Delete ' + scheduleTitle(s)" title="Delete">
+        <i class="fa-solid fa-trash"></i>
+      </button>
+    </div>
+  </div>
+
+  <ng-container *ngIf="runs.length">
+    <h6 class="fw-bold mt-4 mb-2">Recent runs <span class="fw-normal text-muted small">· last 3 days</span></h6>
+    <table class="table table-sm small mb-0">
+      <thead>
+        <tr><th>Date</th><th>On</th><th>Off</th></tr>
+      </thead>
+      <tbody>
+        <tr *ngFor="let r of runs">
+          <td class="text-nowrap">{{ dayLabel(r.date) }}</td>
+          <td *ngFor="let step of [r.on, r.off]">
+            <ng-container *ngIf="step; else none">
+              <span [class.text-success]="step.result === 'ok'" [class.text-primary]="step.result === 'skipped'"
+                    [class.text-danger]="step.result === 'failed'">
+                <i class="fa-solid me-1" [class.fa-circle-check]="step.result === 'ok'"
+                   [class.fa-circle-minus]="step.result === 'skipped'" [class.fa-circle-xmark]="step.result === 'failed'"></i>{{ runResultLabel(step.result) }}
+              </span>
+              {{ pacificTime(step.at, true) }}<span *ngIf="step.message" class="text-muted"> · {{ step.message }}</span>
+            </ng-container>
+            <ng-template #none><span class="text-muted">—</span></ng-template>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </ng-container>
+</ng-container>
+
+<!-- Add / edit form -->
+<form *ngIf="formOpen" [formGroup]="form" (ngSubmit)="save()" novalidate>
+  <h6 class="fw-bold mb-3"><i class="fa-regular fa-calendar-plus me-2"></i>{{ editing ? 'Edit schedule' : 'Add schedule' }}</h6>
+
+  <div class="mb-3">
+    <div class="form-check form-check-inline">
+      <input class="form-check-input" type="radio" id="schedKindOnce" value="once" formControlName="kind">
+      <label class="form-check-label small" for="schedKindOnce">One date</label>
+    </div>
+    <div class="form-check form-check-inline">
+      <input class="form-check-input" type="radio" id="schedKindDaily" value="daily" formControlName="kind">
+      <label class="form-check-label small" for="schedKindDaily">Daily</label>
+    </div>
+  </div>
+
+  <div class="row g-3 mb-3" style="max-width:720px">
+    <ng-container *ngIf="form.value.kind === 'once'">
+      <div class="col-md-6">
+        <label for="schedDate" class="form-label small mb-1">Date</label>
+        <input id="schedDate" type="date" class="form-control form-control-sm" formControlName="date"
+               [class.is-invalid]="fieldError('date')"
+             [attr.aria-invalid]="fieldError('date') ? 'true' : null" [attr.aria-describedby]="describedBy('date')">
+        <div *ngIf="fieldError('date')" id="schedDateError" class="invalid-feedback">{{ fieldError('date') }}</div>
+      </div>
+    </ng-container>
+    <ng-container *ngIf="form.value.kind === 'daily'">
+      <div class="col-md-6">
+        <label for="schedStartDate" class="form-label small mb-1">Starting</label>
+        <input id="schedStartDate" type="date" class="form-control form-control-sm" formControlName="startDate"
+               [class.is-invalid]="fieldError('startDate')"
+             [attr.aria-invalid]="fieldError('startDate') ? 'true' : null" [attr.aria-describedby]="describedBy('startDate')">
+        <div *ngIf="fieldError('startDate')" id="schedStartDateError" class="invalid-feedback">{{ fieldError('startDate') }}</div>
+      </div>
+      <div class="col-md-6">
+        <label for="schedEndDate" class="form-label small mb-1">Ending (optional)</label>
+        <input id="schedEndDate" type="date" class="form-control form-control-sm" formControlName="endDate"
+               [class.is-invalid]="fieldError('endDate')"
+             [attr.aria-invalid]="fieldError('endDate') ? 'true' : null" [attr.aria-describedby]="describedBy('endDate', 'schedEndDateHelp')">
+        <div *ngIf="fieldError('endDate')" id="schedEndDateError" class="invalid-feedback">{{ fieldError('endDate') }}</div>
+        <div id="schedEndDateHelp" class="form-text">Leave empty to run every day from now on.</div>
+      </div>
+    </ng-container>
+  </div>
+
+  <div class="row g-3 mb-3" style="max-width:720px">
+    <div class="col-md-4">
+      <label for="schedOnAt" class="form-label small mb-1">Turn on at</label>
+      <input id="schedOnAt" type="time" class="form-control form-control-sm" formControlName="onAt"
+             [class.is-invalid]="fieldError('onAt')"
+             [attr.aria-invalid]="fieldError('onAt') ? 'true' : null" [attr.aria-describedby]="describedBy('onAt')">
+      <div *ngIf="fieldError('onAt')" id="schedOnAtError" class="invalid-feedback">{{ fieldError('onAt') }}</div>
+    </div>
+    <div class="col-md-4" *ngIf="form.value.releaseMode === 'auto'">
+      <label for="schedFirstReleaseAt" class="form-label small mb-1">First release at</label>
+      <input id="schedFirstReleaseAt" type="time" class="form-control form-control-sm" formControlName="firstReleaseAt"
+             [class.is-invalid]="fieldError('firstReleaseAt')"
+             [attr.aria-invalid]="fieldError('firstReleaseAt') ? 'true' : null" [attr.aria-describedby]="describedBy('firstReleaseAt', 'schedFirstReleaseHelp')">
+      <div *ngIf="fieldError('firstReleaseAt')" id="schedFirstReleaseAtError" class="invalid-feedback">{{ fieldError('firstReleaseAt') }}</div>
+      <div id="schedFirstReleaseHelp" class="form-text">At least {{ minReleaseGap }} minutes after turn on.</div>
+    </div>
+    <div class="col-md-4">
+      <label for="schedStayOn" class="form-label small mb-1">
+        Stay on after {{ form.value.releaseMode === 'auto' ? 'first release' : 'turn on' }}
+      </label>
+      <select id="schedStayOn" class="form-select form-select-sm" formControlName="stayOnMinutes"
+              [class.is-invalid]="fieldError('stayOnMinutes')"
+             [attr.aria-invalid]="fieldError('stayOnMinutes') ? 'true' : null" [attr.aria-describedby]="describedBy('stayOnMinutes', 'schedStayOnHelp')">
+        <option [ngValue]="null" disabled>Choose…</option>
+        <option *ngFor="let c of stayOnChoices" [ngValue]="c.minutes">{{ c.label }}</option>
+      </select>
+      <div *ngIf="fieldError('stayOnMinutes')" id="schedStayOnError" class="invalid-feedback">{{ fieldError('stayOnMinutes') }}</div>
+      <div id="schedStayOnHelp" class="form-text">
+        Required, up to 3 hours.<ng-container *ngIf="formOffAt()"> Turns off at {{ formOffAt() }}; anyone still waiting is let through.</ng-container>
+      </div>
+    </div>
+  </div>
+
+  <div class="row g-3 mb-3" style="max-width:720px">
+    <div class="col-md-4">
+      <label for="schedBatchSize" class="form-label small mb-1">Batch size (users per release)</label>
+      <input id="schedBatchSize" type="number" class="form-control form-control-sm" formControlName="batchSize"
+             min="1" max="10000" step="1" [class.is-invalid]="fieldError('batchSize')"
+             [attr.aria-invalid]="fieldError('batchSize') ? 'true' : null" [attr.aria-describedby]="describedBy('batchSize')">
+      <div *ngIf="fieldError('batchSize')" id="schedBatchSizeError" class="invalid-feedback">{{ fieldError('batchSize') }}</div>
+    </div>
+    <div class="col-md-4">
+      <label for="schedReleaseMode" class="form-label small mb-1">Release mode</label>
+      <select id="schedReleaseMode" class="form-select form-select-sm" formControlName="releaseMode">
+        <option value="auto">Auto (timed)</option>
+        <option value="manual">Manual (on demand)</option>
+      </select>
+    </div>
+    <div class="col-md-4" *ngIf="form.value.releaseMode === 'auto'">
+      <label for="schedInterval" class="form-label small mb-1">Release interval (minutes)</label>
+      <input id="schedInterval" type="number" class="form-control form-control-sm" formControlName="intervalMinutes"
+             min="1" max="60" step="1" [class.is-invalid]="fieldError('intervalMinutes')"
+             [attr.aria-invalid]="fieldError('intervalMinutes') ? 'true' : null" [attr.aria-describedby]="describedBy('intervalMinutes')">
+      <div *ngIf="fieldError('intervalMinutes')" id="schedIntervalError" class="invalid-feedback">{{ fieldError('intervalMinutes') }}</div>
+    </div>
+  </div>
+
+  <p class="small text-muted">
+    <i class="fa-regular fa-clock me-1"></i>Times are Pacific (UTC-7). Mode 2 turns on within a minute of the on time;
+    the first release is on the second.
+  </p>
+
+  <div class="d-flex gap-2">
+    <button type="submit" class="btn btn-sm btn-primary" [disabled]="saving">
+      {{ saving ? 'Saving…' : 'Save schedule' }}
+    </button>
+    <button type="button" class="btn btn-sm btn-outline-primary" (click)="close()">Cancel</button>
+  </div>
+</form>

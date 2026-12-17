@@ -16,6 +16,8 @@ export interface QueueSummary {
   releaseMode?: 'auto' | 'manual';
   lastReleasedAt?: number;
   firstReleaseAt?: string; // ISO 8601
+  autoOffAt?: string; // ISO 8601
+  scheduleId?: string;
 }
 
 export interface QueueMetrics extends QueueSummary {
@@ -45,7 +47,50 @@ export interface Mode2Options {
   releaseIntervalSeconds?: number;
   releaseMode?: 'auto' | 'manual';
   firstReleaseAt?: string; // ISO 8601
+  stayOnMinutes?: number;
 }
+
+/** Editable schedule fields; dates YYYY-MM-DD and times HH:MM, Pacific. */
+export interface Mode2ScheduleInput {
+  kind: 'once' | 'daily';
+  date?: string;
+  startDate?: string;
+  endDate?: string | null;
+  skipDates?: string[];
+  onAt: string;
+  firstReleaseAt?: string;
+  stayOnMinutes: number;
+  batchSize: number;
+  releaseIntervalSeconds: number;
+  releaseMode: 'auto' | 'manual';
+  enabled: boolean;
+}
+
+export interface Mode2Schedule extends Mode2ScheduleInput {
+  scheduleId: string;
+  createdBy?: string;
+  updatedBy?: string;
+  createdAt?: string;
+  updatedAt: string;
+  nextOnAt?: string | null;
+  nextOffAt?: string | null;
+}
+
+export interface Mode2RunStep {
+  result: 'ok' | 'skipped' | 'failed';
+  message?: string;
+  at?: string;
+}
+
+export interface Mode2Run {
+  date: string;
+  scheduleId: string;
+  queueId?: string;
+  on: Mode2RunStep | null;
+  off: Mode2RunStep | null;
+}
+
+const SCHEDULES_PATH = 'waiting-room/mode2/schedules';
 
 @Injectable({ providedIn: 'root' })
 export class WaitingRoomAdminService {
@@ -81,6 +126,7 @@ export class WaitingRoomAdminService {
       if (options.releaseIntervalSeconds != null) payload.releaseIntervalSeconds = options.releaseIntervalSeconds;
       if (options.releaseMode != null) payload.releaseMode = options.releaseMode;
       if (options.firstReleaseAt) payload.firstReleaseAt = options.firstReleaseAt;
+      if (options.stayOnMinutes != null) payload.stayOnMinutes = options.stayOnMinutes;
     }
     const resp: any = await lastValueFrom(this.apiService.post('waiting-room/mode2', payload));
     return resp?.data;
@@ -96,5 +142,25 @@ export class WaitingRoomAdminService {
   async releaseMode2Batch(): Promise<{ admitted: number }> {
     const resp: any = await lastValueFrom(this.apiService.post('waiting-room/mode2/release', {}));
     return { admitted: resp?.data?.admitted ?? 0 };
+  }
+
+  async listSchedules(): Promise<{ schedules: Mode2Schedule[]; runs: Mode2Run[] }> {
+    const resp: any = await lastValueFrom(this.apiService.get(SCHEDULES_PATH));
+    return { schedules: resp?.data?.schedules ?? [], runs: resp?.data?.runs ?? [] };
+  }
+
+  async createSchedule(input: Mode2ScheduleInput): Promise<Mode2Schedule> {
+    const resp: any = await lastValueFrom(this.apiService.post(SCHEDULES_PATH, input));
+    return resp?.data?.schedule;
+  }
+
+  /** `updatedAt` is the value last read; a stale one gets a 409 from the API. */
+  async updateSchedule(scheduleId: string, input: Mode2ScheduleInput & { updatedAt: string }): Promise<Mode2Schedule> {
+    const resp: any = await lastValueFrom(this.apiService.put(`${SCHEDULES_PATH}/${encodeURIComponent(scheduleId)}`, input));
+    return resp?.data?.schedule;
+  }
+
+  async deleteSchedule(scheduleId: string): Promise<void> {
+    await lastValueFrom(this.apiService.delete(`${SCHEDULES_PATH}/${encodeURIComponent(scheduleId)}`));
   }
 }

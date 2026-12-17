@@ -34,8 +34,24 @@
               When active, all visitors without an admission token are queued. Users are admitted in batches.
             </p>
 
+            <p *ngIf="!mode2Active && !scheduleEditing && nextScheduledText()" class="small mb-2">
+              <i class="fa-regular fa-clock me-1"></i><span class="fw-bold">Next scheduled:</span>
+              {{ nextScheduledText() }} (Pacific)
+            </p>
+
+            <p *ngIf="mode2Active && mode2Queue?.autoOffAt" class="small mb-2">
+              <i class="fa-regular fa-calendar me-1"></i>
+              <ng-container *ngIf="activeScheduleTitle(); else byHand">
+                Turned on by schedule <span class="fw-bold">{{ activeScheduleTitle() }}</span>
+                <ng-container *ngIf="activeScheduleOnAt()"> at {{ activeScheduleOnAt() }}</ng-container> ·
+              </ng-container>
+              <ng-template #byHand>Turned on by hand ·</ng-template>
+              turns off at {{ pacificDayTime(mode2Queue!.autoOffAt) }}<ng-container *ngIf="activeStayOnText()">, {{ activeStayOnText() }}</ng-container>
+              (Pacific)
+            </p>
+
             <!-- Config inputs (only shown when inactive) -->
-            <div *ngIf="!mode2Active" class="row g-2 align-items-end mt-1 mb-2" style="max-width:600px">
+            <div *ngIf="!mode2Active && !scheduleEditing" class="row g-2 align-items-end mt-1 mb-2" style="max-width:600px">
               <div class="col-4">
                 <label for="mode2BatchSize" class="form-label small mb-1">Batch size (users per release)</label>
                 <input id="mode2BatchSize" type="number" class="form-control form-control-sm" [(ngModel)]="mode2BatchSize"
@@ -53,8 +69,8 @@
                 <input id="mode2IntervalMinutes" type="number" class="form-control form-control-sm" [(ngModel)]="mode2IntervalMinutes"
                        min="1" max="60" step="1">
               </div>
-              <div class="col-12" *ngIf="mode2ReleaseMode === 'auto'">
-                <label for="mode2FirstReleaseAt" class="form-label small mb-1">First release at (optional)</label>
+              <div class="col-6" *ngIf="mode2ReleaseMode === 'auto'">
+                <label for="mode2FirstReleaseAt" class="form-label small mb-1">First release at (optional, Pacific)</label>
                 <input id="mode2FirstReleaseAt" type="datetime-local" class="form-control form-control-sm"
                        [class.is-invalid]="mode2FirstReleaseError" [(ngModel)]="mode2FirstReleaseAt"
                        (ngModelChange)="mode2FirstReleaseError = ''"
@@ -66,6 +82,22 @@
                 </div>
                 <div *ngIf="mode2FirstReleaseError" id="mode2FirstReleaseErrorMsg" class="text-danger small mt-1" role="alert">
                   {{ mode2FirstReleaseError }}
+                </div>
+              </div>
+              <div class="col-6 align-self-start">
+                <label for="mode2StayOn" class="form-label small mb-1">Stay on for</label>
+                <select id="mode2StayOn" class="form-select form-select-sm" [(ngModel)]="mode2StayOnMinutes"
+                        [class.is-invalid]="mode2StayOnError" (ngModelChange)="mode2StayOnError = ''"
+                        aria-describedby="mode2StayOnHelp mode2StayOnErrorMsg" [attr.aria-invalid]="mode2StayOnError ? 'true' : null">
+                  <option [ngValue]="null" disabled>Choose…</option>
+                  <option *ngFor="let c of stayOnChoices" [ngValue]="c.minutes">{{ c.label }}</option>
+                </select>
+                <div id="mode2StayOnHelp" class="form-text">
+                  Required, up to 3 hours, counted from the first release (or from now if there isn't one).
+                  <ng-container *ngIf="mode2StayOnMinutes">Turns off at {{ pacificDayTime(manualOffAt()) }}.</ng-container>
+                </div>
+                <div *ngIf="mode2StayOnError" id="mode2StayOnErrorMsg" class="text-danger small mt-1" role="alert">
+                  {{ mode2StayOnError }}
                 </div>
               </div>
             </div>
@@ -97,12 +129,12 @@
                 <div class="text-muted small">Interval</div>
               </div>
               <div *ngIf="isFirstReleasePending()">
-                <div class="fw-bold fs-5">{{ formatIso(mode2Queue.firstReleaseAt!) }}</div>
+                <div class="fw-bold fs-5">{{ pacificDayTime(mode2Queue.firstReleaseAt) }}</div>
                 <div class="text-muted small">First release</div>
               </div>
               <div *ngIf="mode2Queue.lastReleasedAt">
                 <div class="small text-muted">Last release</div>
-                <div class="small">{{ formatTs(mode2Queue.lastReleasedAt) }}</div>
+                <div class="small">{{ lastReleaseText() }}</div>
               </div>
             </div>
           </div>
@@ -124,6 +156,7 @@
             </button>
 
             <button
+              *ngIf="mode2Active || !scheduleEditing"
               class="btn"
               [class.btn-warning]="!mode2Active"
               [class.btn-outline-secondary]="mode2Active"
@@ -140,6 +173,13 @@
             </button>
           </div>
         </div>
+
+        <p *ngIf="mode2Active && schedules.length" class="small text-muted mt-3 mb-0">
+          Deactivating by hand turns Mode 2 off for today only. Tomorrow's scheduled run still happens.
+        </p>
+
+        <app-mode2-schedule class="d-block border-top mt-3 pt-3" [schedules]="schedules" [runs]="runs"
+                            (changed)="loadSchedules()" (editingChange)="scheduleEditing = $event"></app-mode2-schedule>
       </div>
     </div>
 

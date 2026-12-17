@@ -3,16 +3,20 @@ import { CommonModule } from '@angular/common';
 import { FormsModule, ReactiveFormsModule, UntypedFormArray, UntypedFormControl, UntypedFormGroup, Validators } from '@angular/forms';
 import { BsModalService } from 'ngx-bootstrap/modal';
 
-import { WaitingRoomAdminService, QueueSummary, QueueMetrics, OpeningTimeEntry } from '../../services/waiting-room-admin.service';
+import {
+  WaitingRoomAdminService, QueueSummary, QueueMetrics, OpeningTimeEntry, Mode2Schedule, Mode2Run,
+} from '../../services/waiting-room-admin.service';
 import { ToastService, ToastTypes } from '../../services/toast.service';
 import { ConfirmationModalComponent } from '../../shared/components/confirmation-modal/confirmation-modal.component';
+import { Mode2ScheduleComponent, nextRunText, scheduleTitle } from './mode2-schedule/mode2-schedule.component';
+import { STAY_ON_CHOICES, pacificDayTime, pacificLocalToIso, pacificTime, pacificToday, stayOnLabel } from './pacific-time';
 
 const MODE2_MAX_FIRST_RELEASE_MS = 24 * 60 * 60 * 1000;
 
 @Component({
   selector: 'app-waiting-room-admin',
   standalone: true,
-  imports: [CommonModule, FormsModule, ReactiveFormsModule],
+  imports: [CommonModule, FormsModule, ReactiveFormsModule, Mode2ScheduleComponent],
   providers: [BsModalService],
   templateUrl: './waiting-room-admin.component.html',
   styleUrls: ['./waiting-room-admin.component.scss'],
@@ -28,8 +32,18 @@ export class WaitingRoomAdminComponent implements OnInit {
   mode2BatchSize = 50;
   mode2IntervalMinutes = 5; // display in minutes; send as seconds
   mode2ReleaseMode: 'auto' | 'manual' = 'auto';
-  mode2FirstReleaseAt = ''; // datetime-local value; optional
+  mode2FirstReleaseAt = ''; // datetime-local value, read as Pacific; optional
   mode2FirstReleaseError = '';
+  mode2StayOnMinutes: number | null = null;
+  mode2StayOnError = '';
+
+  readonly stayOnChoices = STAY_ON_CHOICES;
+  readonly pacificTime = pacificTime;
+  readonly pacificDayTime = pacificDayTime;
+
+  schedules: Mode2Schedule[] = [];
+  runs: Mode2Run[] = [];
+  scheduleEditing = false;
 
   queues: QueueSummary[] = [];
   expandedMetrics: Record<string, QueueMetrics | null> = {};
@@ -57,12 +71,24 @@ export class WaitingRoomAdminComponent implements OnInit {
   }
 
   async load(): Promise<void> {
+    await Promise.all([this.loadQueues(), this.loadSchedules()]);
+  }
+
+  async loadQueues(): Promise<void> {
     try {
       this.queues = await this.wrService.listQueues();
       this.mode2Queue = await this.wrService.getMode2Queue();
       this.mode2Active = this.mode2Queue !== null;
     } catch {
       this.toastService.addMessage('Failed to load queues', 'Error', ToastTypes.ERROR);
+    }
+  }
+
+  async loadSchedules(): Promise<void> {
+    try {
+      ({ schedules: this.schedules, runs: this.runs } = await this.wrService.listSchedules());
+    } catch {
+      this.toastService.addMessage('Failed to load Mode 2 schedules', 'Error', ToastTypes.ERROR);
     }
   }
 
@@ -73,16 +99,19 @@ export class WaitingRoomAdminComponent implements OnInit {
     let firstReleaseAt: string | undefined;
     if (next) {
       this.mode2FirstReleaseError = this.firstReleaseError();
-      if (this.mode2FirstReleaseError) return;
+      this.mode2StayOnError = this.mode2StayOnMinutes ? '' : 'Choose how long Mode 2 stays on.';
+      if (this.mode2FirstReleaseError || this.mode2StayOnError) return;
       firstReleaseAt = this.firstReleaseIso();
     }
-    const firstReleaseNote = firstReleaseAt ? ` The first batch goes out at ${this.formatIso(firstReleaseAt)}.` : '';
+    const firstReleaseNote = firstReleaseAt ? ` The first batch goes out at ${pacificDayTime(firstReleaseAt)}.` : '';
+    const offNote = ` It turns off at ${pacificDayTime(this.manualOffAt())} (Pacific).`;
+    const scheduleNote = this.schedules.some(s => s.enabled) ? ' Scheduled runs still happen.' : '';
     const modalRef = this.modalService.show(ConfirmationModalComponent, {
       initialState: {
         title: next ? 'Activate Full-Site Gating (Mode 2)' : 'Deactivate Full-Site Gating',
         body: next
-          ? `All visitors without an admission token will be queued. Batches of ${this.mode2BatchSize} will be admitted every ${this.mode2IntervalMinutes} minute(s).${firstReleaseNote} Activate?`
-          : 'Normal browsing will resume. Deactivate Mode 2?',
+          ? `All visitors without an admission token will be queued. Batches of ${this.mode2BatchSize} will be admitted every ${this.mode2IntervalMinutes} minute(s).${firstReleaseNote}${offNote} Activate?`
+          : `Normal browsing will resume.${scheduleNote} Deactivate Mode 2?`,
         confirmText: next ? 'Activate' : 'Deactivate',
         confirmClass: next ? 'btn btn-warning' : 'btn btn-primary',
       },
@@ -93,12 +122,15 @@ export class WaitingRoomAdminComponent implements OnInit {
       try {
         const result = await this.wrService.toggleMode2(next, next ? {
           batchSize: this.mode2BatchSize,
-          releaseIntervalSeconds: this.mode2IntervalMinutes * 60,
+          // The interval field is hidden in manual mode, so a cleared one must not fail validation there.
+          releaseIntervalSeconds: (this.mode2ReleaseMode === 'manual' ? this.mode2IntervalMinutes || 5 : this.mode2IntervalMinutes) * 60,
           releaseMode: this.mode2ReleaseMode,
           firstReleaseAt,
+          stayOnMinutes: this.mode2StayOnMinutes!,
         } : undefined);
         this.mode2Active = next;
         this.mode2FirstReleaseAt = '';
+        this.mode2StayOnMinutes = null;
         if (next && result?.queueId) {
           // Reload to get the fresh Mode 2 queue record
           this.mode2Queue = await this.wrService.getMode2Queue();
@@ -110,7 +142,7 @@ export class WaitingRoomAdminComponent implements OnInit {
           'Success',
           ToastTypes.SUCCESS,
         );
-        await this.load();
+        await this.loadQueues();
       } catch {
         this.toastService.addMessage('Failed to toggle Mode 2', 'Error', ToastTypes.ERROR);
       } finally {
@@ -133,8 +165,51 @@ export class WaitingRoomAdminComponent implements OnInit {
   /** ISO form of the "First release at" input; undefined when unset, invalid or in manual mode. */
   firstReleaseIso(): string | undefined {
     if (this.mode2ReleaseMode !== 'auto' || !this.mode2FirstReleaseAt) return undefined;
-    const d = new Date(this.mode2FirstReleaseAt);
-    return isNaN(d.getTime()) ? undefined : d.toISOString();
+    return pacificLocalToIso(this.mode2FirstReleaseAt);
+  }
+
+  /** ISO time a manual Activate now would turn off: first release (or now) plus "Stay on for". */
+  manualOffAt(): string {
+    if (!this.mode2StayOnMinutes) return '';
+    const from = Date.parse(this.firstReleaseIso() ?? '') || Date.now();
+    return new Date(from + this.mode2StayOnMinutes * 60_000).toISOString();
+  }
+
+  /** The earliest upcoming run of an enabled schedule, in words; '' when none. */
+  nextScheduledText(): string {
+    const next = this.schedules
+      .filter(s => s.enabled && s.nextOnAt)
+      .sort((a, b) => a.nextOnAt!.localeCompare(b.nextOnAt!))[0];
+    return next ? nextRunText(next) : '';
+  }
+
+  /** Name of the schedule that turned on the active Mode 2, or '' when it was turned on by hand. */
+  activeScheduleTitle(): string {
+    const id = this.mode2Queue?.scheduleId;
+    if (!id) return '';
+    const s = this.schedules.find(x => x.scheduleId === id);
+    return s ? scheduleTitle(s) : 'a deleted schedule';
+  }
+
+  /** When the schedule turned Mode 2 on today, from its run item; '' when not recorded. */
+  activeScheduleOnAt(): string {
+    const id = this.mode2Queue?.scheduleId;
+    const run = this.runs.find(r => r.scheduleId === id && r.date === pacificToday() && r.on?.result === 'ok');
+    return pacificTime(run?.on?.at, true);
+  }
+
+  /** Last batch release, Pacific; lastReleasedAt is unix seconds. */
+  lastReleaseText(): string {
+    const at = this.mode2Queue?.lastReleasedAt;
+    return at ? pacificDayTime(new Date(at * 1000).toISOString()) : '';
+  }
+
+  /** "1 hour after first release", from the active queue's times; '' without a first release. */
+  activeStayOnText(): string {
+    const q = this.mode2Queue;
+    if (!q?.autoOffAt || !q.firstReleaseAt) return '';
+    const minutes = Math.round((Date.parse(q.autoOffAt) - Date.parse(q.firstReleaseAt)) / 60_000);
+    return minutes > 0 ? `${stayOnLabel(minutes)} after first release` : '';
   }
 
   /** True while the active Mode 2 queue still has a first release time ahead. */
@@ -305,7 +380,6 @@ export class WaitingRoomAdminComponent implements OnInit {
   // ── Helpers ───────────────────────────────────────────────────────────────
 
   formatQueueId(queueId: string): string {
-    // "QUEUE#golden-ears#camping#standard-sites#2026-07-01" → "golden-ears / camping / standard-sites / 2026-07-01"
     return queueId.replace(/^QUEUE#/, '').replace(/#/g, ' / ');
   }
 
