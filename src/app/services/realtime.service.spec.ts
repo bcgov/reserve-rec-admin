@@ -618,6 +618,60 @@ describe('RealtimeService', () => {
     });
   });
 
+  describe('refetchOn', () => {
+    const changed = (id: string, offering = 'dayuse') =>
+      ({ v: 1, topic: 'waitingRoom', type: 'changed', id, at: NOW, data: { offering } });
+
+    function refetches(match?: (e: RealtimeEvent) => boolean) {
+      const counter = { count: 0 };
+      subscriptions.add(service.refetchOn('waitingRoom', match).subscribe(() => counter.count++));
+      return counter;
+    }
+
+    it('subscribes to the topic and emits once, 500 ms after the last event of a burst', () => {
+      const refetch = refetches();
+      login('abc');
+      latest().serverAccept();
+      expect(latest().sent).toContainEqual({ action: 'subscribe', topic: 'waitingRoom' });
+
+      latest().serverMessage(changed('q1'));
+      jest.advanceTimersByTime(300);
+      latest().serverMessage(changed('q2'));
+      jest.advanceTimersByTime(499);
+      expect(refetch.count).toBe(0);
+
+      jest.advanceTimersByTime(1);
+      expect(refetch.count).toBe(1);
+    });
+
+    it('skips events the filter rejects', () => {
+      const refetch = refetches((e) => (e.data as any)?.offering === 'backcountry');
+      login('abc');
+      latest().serverAccept();
+
+      latest().serverMessage(changed('q1', 'dayuse'));
+      jest.advanceTimersByTime(500);
+      expect(refetch.count).toBe(0);
+
+      latest().serverMessage(changed('q2', 'backcountry'));
+      jest.advanceTimersByTime(500);
+      expect(refetch.count).toBe(1);
+    });
+
+    it('emits after a reconnect, to catch up on events missed while down', () => {
+      const refetch = refetches();
+      login('abc');
+      latest().serverAccept();
+
+      latest().serverClose();
+      jest.advanceTimersByTime(1000);
+      latest().serverAccept();
+      jest.advanceTimersByTime(500);
+
+      expect(refetch.count).toBe(1);
+    });
+  });
+
   describe('ping', () => {
     it('pings every 5 minutes while open and stops once closed', () => {
       watch();

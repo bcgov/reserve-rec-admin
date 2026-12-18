@@ -1,5 +1,5 @@
 import { Injectable, effect, untracked } from '@angular/core';
-import { Observable, Subject } from 'rxjs';
+import { Observable, Subject, debounceTime, filter, map, merge } from 'rxjs';
 import { AuthService } from './auth.service';
 import { ConfigService } from './config.service';
 import { LoggerService } from './logger.service';
@@ -29,6 +29,7 @@ const TOKEN_MARGIN_MS = 60_000;
 const IDLE_CLOSE_MS = 30_000;
 const CONFIRM_TIMEOUT_MS = 5000;
 const MAX_FAILED_CONNECTS = 5;
+const REFETCH_DEBOUNCE_MS = 500;
 
 type TimerName = 'reconnectTimer' | 'replaceTimer' | 'confirmTimer' | 'idleTimer';
 
@@ -129,6 +130,17 @@ export class RealtimeService {
         }
       };
     });
+  }
+
+  /**
+   * The pattern for "reload this page when its data changes": emits on each event of the topic
+   * that passes `match`, and after a reconnect, since events in the gap were missed. A burst emits once.
+   */
+  refetchOn(topic: string, match: (e: RealtimeEvent) => boolean = () => true): Observable<void> {
+    return merge(this.topic$(topic).pipe(filter(match)), this.reconnected$).pipe(
+      debounceTime(REFETCH_DEBOUNCE_MS),
+      map((): void => undefined),
+    );
   }
 
   private onSessionChange(loggedIn: boolean) {

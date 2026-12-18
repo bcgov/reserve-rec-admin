@@ -1,13 +1,15 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule, ReactiveFormsModule, UntypedFormArray, UntypedFormControl, UntypedFormGroup, Validators } from '@angular/forms';
 import { BsModalService } from 'ngx-bootstrap/modal';
+import { Subscription } from 'rxjs';
 
 import {
   WaitingRoomAdminService, QueueSummary, QueueMetrics, OpeningTimeEntry, Mode2Schedule, Mode2Run, OFFERING_NAMES, Offering,
   findMode2Queue,
 } from '../../services/waiting-room-admin.service';
 import { ToastService, ToastTypes } from '../../services/toast.service';
+import { RealtimeService } from '../../services/realtime.service';
 import { ConfirmationModalComponent } from '../../shared/components/confirmation-modal/confirmation-modal.component';
 import { Mode2ScheduleComponent, countFacilityOverlaps, facilityOverlapWarning, nextRunText, scheduleTitle } from './mode2-schedule/mode2-schedule.component';
 import { STAY_ON_CHOICES, pacificDayTime, pacificLocalToIso, pacificTime, pacificToday, stayOnLabel } from './pacific-time';
@@ -22,7 +24,7 @@ const MODE2_MAX_FIRST_RELEASE_MS = 24 * 60 * 60 * 1000;
   templateUrl: './waiting-room-admin.component.html',
   styleUrls: ['./waiting-room-admin.component.scss'],
 })
-export class WaitingRoomAdminComponent implements OnInit {
+export class WaitingRoomAdminComponent implements OnInit, OnDestroy {
   loading = true;
   offering: Offering = 'dayuse';
   readonly offerings: Offering[] = ['dayuse', 'backcountry'];
@@ -62,15 +64,24 @@ export class WaitingRoomAdminComponent implements OnInit {
   });
   creating = false;
 
+  private subscriptions = new Subscription();
+
   constructor(
     private wrService: WaitingRoomAdminService,
     private toastService: ToastService,
     private modalService: BsModalService,
+    private realtimeService: RealtimeService,
   ) {}
 
   async ngOnInit(): Promise<void> {
+    // Both offerings, since the switch shows each one's Mode 2 state.
+    this.subscriptions.add(this.realtimeService.refetchOn('waitingRoom').subscribe(() => this.load()));
     await this.load();
     this.loading = false;
+  }
+
+  ngOnDestroy(): void {
+    this.subscriptions.unsubscribe();
   }
 
   async load(): Promise<void> {
