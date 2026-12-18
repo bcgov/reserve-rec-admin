@@ -1,10 +1,12 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DateTime } from 'luxon';
 import { EventEmitter } from '@angular/core';
+import { Subject } from 'rxjs';
 import { BsModalService } from 'ngx-bootstrap/modal';
 import { WaitingRoomAdminComponent } from './waiting-room-admin.component';
 import { WaitingRoomAdminService } from '../../services/waiting-room-admin.service';
 import { ToastService } from '../../services/toast.service';
+import { RealtimeService } from '../../services/realtime.service';
 
 describe('WaitingRoomAdminComponent Mode 2 activation', () => {
   let fixture: ComponentFixture<WaitingRoomAdminComponent>;
@@ -13,6 +15,8 @@ describe('WaitingRoomAdminComponent Mode 2 activation', () => {
   let modalBody: string;
   let modalTitle: string;
   let confirm: EventEmitter<void>;
+  let refetch: Subject<void>;
+  let realtime: { refetchOn: jest.Mock };
 
   const HOUR = 3600 * 1000;
   // datetime-local value in Pacific (UTC-7), minute precision, for now + offsetMs
@@ -21,6 +25,8 @@ describe('WaitingRoomAdminComponent Mode 2 activation', () => {
 
   beforeEach(async () => {
     confirm = new EventEmitter<void>();
+    refetch = new Subject<void>();
+    realtime = { refetchOn: jest.fn(() => refetch.asObservable()) };
     modalBody = '';
     wrService = {
       listQueues: jest.fn().mockResolvedValue([]),
@@ -41,6 +47,7 @@ describe('WaitingRoomAdminComponent Mode 2 activation', () => {
       })
       .overrideProvider(WaitingRoomAdminService, { useValue: wrService })
       .overrideProvider(ToastService, { useValue: { addMessage: jest.fn() } })
+      .overrideProvider(RealtimeService, { useValue: realtime })
       .compileComponents();
 
     fixture = TestBed.createComponent(WaitingRoomAdminComponent);
@@ -204,6 +211,26 @@ describe('WaitingRoomAdminComponent Mode 2 activation', () => {
     });
   });
 
+  describe('realtime', () => {
+    it('reloads queues and schedules on each waiting room change until destroyed', async () => {
+      await component.ngOnInit();
+      expect(realtime.refetchOn).toHaveBeenCalledWith('waitingRoom');
+      wrService.listQueues.mockResolvedValue([{ queueId: 'QUEUE#MODE2#global#1#2026-12-17', queueStatus: 'releasing' }]);
+      wrService.listQueues.mockClear();
+      wrService.listSchedules.mockClear();
+
+      refetch.next();
+      await fixture.whenStable();
+      expect(wrService.listQueues).toHaveBeenCalledTimes(1);
+      expect(wrService.listSchedules).toHaveBeenCalledWith('dayuse');
+      expect(component.mode2Active).toBe(true);
+
+      component.ngOnDestroy();
+      refetch.next();
+      expect(wrService.listQueues).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('create queues toast', () => {
     let toast: any;
     beforeEach(() => {
@@ -243,6 +270,7 @@ describe('WaitingRoomAdminComponent offering switch', () => {
       .overrideComponent(WaitingRoomAdminComponent, { set: { providers: [{ provide: BsModalService, useValue: {} }] } })
       .overrideProvider(WaitingRoomAdminService, { useValue: wrService })
       .overrideProvider(ToastService, { useValue: { addMessage: jest.fn() } })
+      .overrideProvider(RealtimeService, { useValue: { refetchOn: jest.fn(() => new Subject<void>()) } })
       .compileComponents();
     const fixture = TestBed.createComponent(WaitingRoomAdminComponent);
     await fixture.componentInstance.ngOnInit();
