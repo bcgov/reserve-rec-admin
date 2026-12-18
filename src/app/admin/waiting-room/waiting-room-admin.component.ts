@@ -159,7 +159,7 @@ export class WaitingRoomAdminComponent implements OnInit, OnDestroy {
       initialState: {
         title: next ? `Turn on Mode 2 for ${name}?` : `Turn off Mode 2 for ${name}?`,
         body: next
-          ? `All ${name} visitors without an admission token will be queued. Batches of ${this.mode2BatchSize} will be admitted every ${this.mode2IntervalMinutes} minute(s).${firstReleaseNote}${offNote}${overlapNote} Activate?`
+          ? `All ${name} visitors without an admission token will be queued. Batches of ${this.mode2BatchSize} will be admitted every ${this.mode2IntervalMinutes} minute${this.mode2IntervalMinutes === 1 ? '' : 's'}.${firstReleaseNote}${offNote}${overlapNote} Activate?`
           : `Normal ${name} browsing will resume.${scheduleNote} Deactivate Mode 2 for ${name}?`,
         confirmText: next ? 'Activate' : 'Deactivate',
         confirmClass: next ? 'btn btn-warning' : 'btn btn-primary',
