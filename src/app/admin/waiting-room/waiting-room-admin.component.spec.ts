@@ -100,6 +100,18 @@ describe('WaitingRoomAdminComponent Mode 2 activation', () => {
     expect(wrService.toggleMode2.mock.calls[0][2].firstReleaseAt).toBeUndefined();
   });
 
+  it('names the release interval in auto mode', async () => {
+    await activate();
+    expect(modalBody).toContain('admitted every 5 minutes');
+  });
+
+  it('says batches go out on Release Batch in manual mode, with no interval', async () => {
+    component.mode2ReleaseMode = 'manual';
+    await activate();
+    expect(modalBody).toContain('each time you press Release Batch');
+    expect(modalBody).not.toContain('every');
+  });
+
   it('requires Stay on for and never calls the API without it', async () => {
     component.mode2StayOnMinutes = null;
     await activate();

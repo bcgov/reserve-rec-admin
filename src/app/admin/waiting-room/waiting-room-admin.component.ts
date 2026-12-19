@@ -155,11 +155,14 @@ export class WaitingRoomAdminComponent implements OnInit, OnDestroy {
     const overlap = next ? facilityOverlapWarning(countFacilityOverlaps(this.queues, offering, Date.now(), Date.parse(this.manualOffAt())), true) : '';
     const overlapNote = overlap ? ` ${overlap}` : '';
     const scheduleNote = this.schedules.some(s => s.enabled) ? ' Scheduled runs still happen.' : '';
+    const releaseNote = this.mode2ReleaseMode === 'manual'
+      ? ` Batches of ${this.mode2BatchSize} will be admitted each time you press Release Batch.`
+      : ` Batches of ${this.mode2BatchSize} will be admitted every ${this.mode2IntervalMinutes} minute${this.mode2IntervalMinutes === 1 ? '' : 's'}.`;
     const modalRef = this.modalService.show(ConfirmationModalComponent, {
       initialState: {
         title: next ? `Turn on Mode 2 for ${name}?` : `Turn off Mode 2 for ${name}?`,
         body: next
-          ? `All ${name} visitors without an admission token will be queued. Batches of ${this.mode2BatchSize} will be admitted every ${this.mode2IntervalMinutes} minute${this.mode2IntervalMinutes === 1 ? '' : 's'}.${firstReleaseNote}${offNote}${overlapNote} Activate?`
+          ? `All ${name} visitors without an admission token will be queued.${releaseNote}${firstReleaseNote}${offNote}${overlapNote} Activate?`
           : `Normal ${name} browsing will resume.${scheduleNote} Deactivate Mode 2 for ${name}?`,
         confirmText: next ? 'Activate' : 'Deactivate',
         confirmClass: next ? 'btn btn-warning' : 'btn btn-primary',
