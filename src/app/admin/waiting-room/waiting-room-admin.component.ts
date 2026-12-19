@@ -9,7 +9,7 @@ import {
   findMode2Queue,
 } from '../../services/waiting-room-admin.service';
 import { ToastService, ToastTypes } from '../../services/toast.service';
-import { RealtimeService } from '../../services/realtime.service';
+import { RealtimeEvent, RealtimeService } from '../../services/realtime.service';
 import { ConfirmationModalComponent } from '../../shared/components/confirmation-modal/confirmation-modal.component';
 import { Mode2ScheduleComponent, countFacilityOverlaps, facilityOverlapWarning, nextRunText, scheduleTitle } from './mode2-schedule/mode2-schedule.component';
 import { STAY_ON_CHOICES, pacificDayTime, pacificLocalToIso, pacificTime, pacificToday, stayOnLabel } from './pacific-time';
@@ -75,9 +75,24 @@ export class WaitingRoomAdminComponent implements OnInit, OnDestroy {
 
   async ngOnInit(): Promise<void> {
     // Both offerings, since the switch shows each one's Mode 2 state.
-    this.subscriptions.add(this.realtimeService.refetchOn('waitingRoom').subscribe(() => this.load()));
+    this.subscriptions.add(this.realtimeService.topic$('waitingRoom').subscribe(e => this.applyCounts(e)));
+    this.subscriptions.add(this.realtimeService.refetchOn('waitingRoom', e => !this.countsTarget(e)).subscribe(() => this.load()));
     await this.load();
     this.loading = false;
+  }
+
+  private countsTarget(e: RealtimeEvent): QueueSummary | undefined {
+    return e.type === 'counts' ? this.queues.find(q => q.queueId === e.id) : undefined;
+  }
+
+  // mode2Queue is the same object as its row, so one update shows in both.
+  private applyCounts(e: RealtimeEvent): void {
+    const queue = this.countsTarget(e);
+    if (!queue) return;
+    const { queueStatus, totalEntries, admittedCount, abandonedCount } = e.data as Partial<QueueSummary>;
+    Object.assign(queue, { queueStatus, totalEntries, admittedCount, abandonedCount });
+    this.mode2Queue = findMode2Queue(this.queues, this.offering);
+    this.mode2Active = this.mode2Queue !== null;
   }
 
   ngOnDestroy(): void {
