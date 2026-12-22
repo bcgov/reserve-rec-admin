@@ -1,12 +1,12 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { DateTime } from 'luxon';
 import { EventEmitter } from '@angular/core';
-import { Subject } from 'rxjs';
+import { Subject, filter, map } from 'rxjs';
 import { BsModalService } from 'ngx-bootstrap/modal';
 import { WaitingRoomAdminComponent } from './waiting-room-admin.component';
 import { WaitingRoomAdminService } from '../../services/waiting-room-admin.service';
 import { ToastService } from '../../services/toast.service';
-import { RealtimeService } from '../../services/realtime.service';
+import { RealtimeEvent, RealtimeService } from '../../services/realtime.service';
 
 describe('WaitingRoomAdminComponent Mode 2 activation', () => {
   let fixture: ComponentFixture<WaitingRoomAdminComponent>;
@@ -15,8 +15,8 @@ describe('WaitingRoomAdminComponent Mode 2 activation', () => {
   let modalBody: string;
   let modalTitle: string;
   let confirm: EventEmitter<void>;
-  let refetch: Subject<void>;
-  let realtime: { refetchOn: jest.Mock };
+  let events: Subject<RealtimeEvent>;
+  let realtime: { topic$: jest.Mock; refetchOn: jest.Mock };
 
   const HOUR = 3600 * 1000;
   // datetime-local value in Pacific (UTC-7), minute precision, for now + offsetMs
@@ -25,8 +25,11 @@ describe('WaitingRoomAdminComponent Mode 2 activation', () => {
 
   beforeEach(async () => {
     confirm = new EventEmitter<void>();
-    refetch = new Subject<void>();
-    realtime = { refetchOn: jest.fn(() => refetch.asObservable()) };
+    events = new Subject<RealtimeEvent>();
+    realtime = {
+      topic$: jest.fn(() => events.asObservable()),
+      refetchOn: jest.fn((_topic: string, match: (e: RealtimeEvent) => boolean) => events.pipe(filter(match), map(() => undefined))),
+    };
     modalBody = '';
     wrService = {
       listQueues: jest.fn().mockResolvedValue([]),
@@ -235,21 +238,48 @@ describe('WaitingRoomAdminComponent Mode 2 activation', () => {
   });
 
   describe('realtime', () => {
-    it('reloads queues and schedules on each waiting room change until destroyed', async () => {
+    const MODE2_ID = 'QUEUE#MODE2#global#1#2026-12-17';
+    const event = (type: string, id: string, data: object = {}) =>
+      ({ v: 1, topic: 'waitingRoom', type, id, at: Date.now(), data }) as RealtimeEvent;
+
+    beforeEach(async () => {
+      wrService.listQueues.mockResolvedValue([
+        { queueId: MODE2_ID, queueStatus: 'releasing', totalEntries: 10, admittedCount: 2 },
+      ]);
       await component.ngOnInit();
-      expect(realtime.refetchOn).toHaveBeenCalledWith('waitingRoom');
-      wrService.listQueues.mockResolvedValue([{ queueId: 'QUEUE#MODE2#global#1#2026-12-17', queueStatus: 'releasing' }]);
       wrService.listQueues.mockClear();
       wrService.listSchedules.mockClear();
+    });
 
-      refetch.next();
+    it('reloads queues and schedules on a change until destroyed', async () => {
+      events.next(event('changed', MODE2_ID));
       await fixture.whenStable();
       expect(wrService.listQueues).toHaveBeenCalledTimes(1);
       expect(wrService.listSchedules).toHaveBeenCalledWith('dayuse');
       expect(component.mode2Active).toBe(true);
 
       component.ngOnDestroy();
-      refetch.next();
+      events.next(event('changed', MODE2_ID));
+      expect(wrService.listQueues).toHaveBeenCalledTimes(1);
+    });
+
+    it('updates a listed queue from counts in place, in the table and the Mode 2 card, without a fetch', async () => {
+      events.next(event('counts', MODE2_ID, { offering: 'dayuse', queueStatus: 'releasing', totalEntries: 25, admittedCount: 7, abandonedCount: 3 }));
+      await fixture.whenStable();
+      expect(wrService.listQueues).not.toHaveBeenCalled();
+      expect(component.queues[0]).toEqual(expect.objectContaining({ totalEntries: 25, admittedCount: 7, abandonedCount: 3 }));
+      expect(component.mode2Queue).toEqual(expect.objectContaining({ totalEntries: 25, admittedCount: 7, abandonedCount: 3 }));
+    });
+
+    it('turns the Mode 2 card off when counts close its queue', () => {
+      events.next(event('counts', MODE2_ID, { offering: 'dayuse', queueStatus: 'closed', totalEntries: 25, admittedCount: 7, abandonedCount: 3 }));
+      expect(component.mode2Active).toBe(false);
+      expect(component.mode2Queue).toBeNull();
+    });
+
+    it('reloads on counts for a queue not on the page', async () => {
+      events.next(event('counts', 'QUEUE#bcparks_1#dayuse#1#2026-12-18', { totalEntries: 1, admittedCount: 0 }));
+      await fixture.whenStable();
       expect(wrService.listQueues).toHaveBeenCalledTimes(1);
     });
   });
@@ -293,7 +323,7 @@ describe('WaitingRoomAdminComponent offering switch', () => {
       .overrideComponent(WaitingRoomAdminComponent, { set: { providers: [{ provide: BsModalService, useValue: {} }] } })
       .overrideProvider(WaitingRoomAdminService, { useValue: wrService })
       .overrideProvider(ToastService, { useValue: { addMessage: jest.fn() } })
-      .overrideProvider(RealtimeService, { useValue: { refetchOn: jest.fn(() => new Subject<void>()) } })
+      .overrideProvider(RealtimeService, { useValue: { topic$: jest.fn(() => new Subject()), refetchOn: jest.fn(() => new Subject<void>()) } })
       .compileComponents();
     const fixture = TestBed.createComponent(WaitingRoomAdminComponent);
     await fixture.componentInstance.ngOnInit();
