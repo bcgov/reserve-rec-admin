@@ -225,7 +225,7 @@
           <!-- Opening Times -->
           <div class="mb-3">
             <div class="form-label fw-semibold">Opening Times</div>
-            <p class="text-muted small mb-2">One row per booking date. Opening time is when the queue randomizes and starts releasing users.</p>
+            <p class="text-muted small mb-2">One row per booking date. Opening time (Pacific) is when the queue randomizes and starts releasing users.</p>
 
             <div formArrayName="openingTimes">
               <div *ngFor="let row of openingTimesArray.controls; let i = index"
@@ -237,7 +237,7 @@
                        class="text-danger small mt-1">Required</div>
                 </div>
                 <div class="col-md-6">
-                  <input type="datetime-local" class="form-control" formControlName="openingTime" placeholder="Opening time">
+                  <input type="datetime-local" class="form-control" formControlName="openingTime" placeholder="Opening time" aria-label="Opening time, Pacific">
                   <div *ngIf="row.get('openingTime')?.invalid && row.get('openingTime')?.touched"
                        class="text-danger small mt-1">Required</div>
                 </div>
@@ -283,7 +283,7 @@
             <tr>
               <th>Queue</th>
               <th>Status</th>
-              <th>Opens</th>
+              <th>Opens (Pacific)</th>
               <th class="text-center">Total</th>
               <th class="text-center">Admitted</th>
               <th class="text-end">Actions</th>
