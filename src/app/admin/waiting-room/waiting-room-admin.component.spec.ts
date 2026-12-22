@@ -305,6 +305,14 @@ describe('WaitingRoomAdminComponent Mode 2 activation', () => {
       expect(toast.addMessage).toHaveBeenCalledWith('2026-12-21: Mode 2 is on then', 'Error', expect.anything());
     });
 
+    it('reads the opening time as Pacific whatever the browser time zone', async () => {
+      wrService.createQueues = jest.fn().mockResolvedValue({ created: [{}], errors: [] });
+      await component.submitCreate();
+      expect(wrService.createQueues).toHaveBeenCalledWith(expect.objectContaining({
+        openingTimes: [{ startDate: '2026-12-20', openingTime: '2026-12-20T14:00:00.000Z' }],
+      }));
+    });
+
     it('shows no error toast when nothing was refused', async () => {
       wrService.createQueues = jest.fn().mockResolvedValue({ created: [{}], errors: [] });
       await component.submitCreate();

@@ -409,7 +409,7 @@ export class WaitingRoomAdminComponent implements OnInit, OnDestroy {
       const v = this.createForm.value;
       const openingTimes: OpeningTimeEntry[] = v.openingTimes.map((row: any) => ({
         startDate: row.startDate,
-        openingTime: new Date(row.openingTime).toISOString(),
+        openingTime: pacificLocalToIso(row.openingTime)!, // required, and datetime-local only gives valid values
       }));
       const result = await this.wrService.createQueues({
         collectionId: v.collectionId,
@@ -460,13 +460,11 @@ export class WaitingRoomAdminComponent implements OnInit, OnDestroy {
   }
 
   formatTs(unix: number): string {
-    if (!unix) return '—';
-    return new Date(unix * 1000).toLocaleString();
+    return unix ? this.formatIso(new Date(unix * 1000).toISOString()) : '—';
   }
 
   formatIso(iso: string): string {
-    if (!iso) return '—';
-    return new Date(iso).toLocaleString();
+    return pacificDayTime(iso) || '—';
   }
 
   trackByQueueId(_: number, q: QueueSummary): string {
