@@ -61,6 +61,17 @@ describe('WaitingRoomAdminComponent Mode 2 activation', () => {
     await fixture.whenStable();
   }
 
+  it('lists queues by opening time, latest first', async () => {
+    const queue = (queueId: string, openingTime: string) => ({ queueId, openingTime, queueStatus: 'closed' });
+    wrService.listQueues.mockResolvedValue([
+      queue('second', '2026-12-14T15:00:00.000Z'),
+      queue('oldest', '2026-12-01T15:00:00.000Z'),
+      queue('latest', '2026-12-14T08:30:00-07:00'), // 15:30 UTC
+    ]);
+    await component.loadQueues();
+    expect(component.queues.map(q => q.queueId)).toEqual(['latest', 'second', 'oldest']);
+  });
+
   it('blocks a past time with an error and never opens the confirm or calls the API', async () => {
     component.mode2FirstReleaseAt = localValue(-HOUR);
     await activate();
