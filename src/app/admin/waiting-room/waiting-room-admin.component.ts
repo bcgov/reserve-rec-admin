@@ -105,7 +105,9 @@ export class WaitingRoomAdminComponent implements OnInit, OnDestroy {
 
   async loadQueues(): Promise<void> {
     try {
-      this.queues = await this.wrService.listQueues();
+      const queues = await this.wrService.listQueues();
+      // The API returns them in no particular order.
+      this.queues = queues.sort((a, b) => Date.parse(b.openingTime) - Date.parse(a.openingTime));
       this.mode2Queue = findMode2Queue(this.queues, this.offering);
       this.mode2Active = this.mode2Queue !== null;
     } catch {
