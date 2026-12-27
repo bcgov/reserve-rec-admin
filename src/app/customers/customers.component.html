@@ -34,8 +34,13 @@
     <i class="fa fa-spinner fa-spin me-2"></i>
   </div>
 
+  <!-- Load Failed: whatever loaded before stays on screen -->
+  <div *ngIf="loadFailed" class="alert alert-danger" role="alert">
+    We could not load the customers. Please try again.
+  </div>
+
   <!-- No Results -->
-  <div *ngIf="!loading && customers.length === 0" class="alert alert-info">
+  <div *ngIf="!loading && !loadFailed && customers.length === 0" class="alert alert-info">
     No customers found.
   </div>
 

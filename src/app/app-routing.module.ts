@@ -67,25 +67,26 @@ export const routes: Routes = [
     ]
   },
   {
+    // Superadmin only: staff can't call the customer search (#515) until #496 gives them a scoped one.
     path: 'customers',
     title: 'Customers',
     loadComponent: () => import('./customers/customers.component').then(mod => mod.CustomersComponent),
     canActivate: [UserGuard, PermissionsGuard],
-    data: { requiredPermission: 'staff' },
+    data: { requiredPermission: 'superadmin' },
     children: [
       {
         path: ':id',
         title: 'Customer details',
         loadComponent: () => import('./customers/customer-detail/customer-detail.component').then(mod => mod.CustomerDetailComponent),
         canActivate: [UserGuard, PermissionsGuard],
-        data: { requiredPermission: 'staff' },
+        data: { requiredPermission: 'superadmin' },
       },
       {
         path: ':id/edit',
         title: 'Edit customer',
         loadComponent: () => import('./customers/customer-edit/customer-edit.component').then(mod => mod.CustomerEditComponent),
         canActivate: [UserGuard, PermissionsGuard],
-        data: { requiredPermission: 'staff' },
+        data: { requiredPermission: 'superadmin' },
       }
     ]
   },
