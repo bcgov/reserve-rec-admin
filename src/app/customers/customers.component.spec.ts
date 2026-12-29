@@ -83,6 +83,65 @@ describe('CustomersComponent', () => {
     expect(mockLoggerService.error).toHaveBeenCalled();
   });
 
+  // #515: a refused search looked the same as having no customers.
+  describe('when the customer list fails to load', () => {
+    const text = () => fixture.nativeElement.textContent;
+    const loadError = 'We could not load the customers. Please try again.';
+
+    it('says so instead of claiming there are no customers', async () => {
+      await setup();
+      mockCustomerService.searchCustomers.mockRejectedValue({ status: 403 });
+      await create();
+
+      expect(text()).toContain(loadError);
+      expect(text()).not.toContain('No customers found.');
+    });
+
+    it('still says no customers were found when the search works but matches nobody', async () => {
+      await setup();
+      await create();
+
+      expect(text()).toContain('No customers found.');
+      expect(text()).not.toContain(loadError);
+    });
+
+    it('clears the error once a search works', async () => {
+      await setup([withBooking()]);
+      mockCustomerService.searchCustomers.mockRejectedValueOnce(new Error('timeout'));
+      await create();
+      await component.onSearch();
+      fixture.detectChanges();
+
+      expect(text()).not.toContain(loadError);
+      expect(text()).toContain('a@example.com');
+    });
+
+    it('keeps the customers on screen when loading more fails', async () => {
+      await setup(Array.from({ length: 20 }, (_, i) => ({ sub: `s-${i}`, email: `u${i}@example.com` })));
+      await create();
+      mockCustomerService.searchCustomers.mockRejectedValueOnce(new Error('timeout'));
+      await component.loadMore();
+      fixture.detectChanges();
+
+      expect(text()).toContain(loadError);
+      expect(component.customers.length).toBe(20);
+    });
+
+    it('ignores a failure from a search that a newer one replaced', async () => {
+      await setup([withBooking()]);
+      await create();
+      let failOld: (e: Error) => void = () => undefined;
+      mockCustomerService.searchCustomers.mockReturnValueOnce(new Promise((_, reject) => { failOld = reject; }));
+      const old = component.onSearch();
+      await component.onSearch();
+      failOld(new Error('timeout'));
+      await old;
+      fixture.detectChanges();
+
+      expect(text()).not.toContain(loadError);
+    });
+  });
+
   describe('load more', () => {
     const user = (n: number) => ({ sub: `sub-${n}`, email: `u${n}@example.com` });
     const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => user(from + i));
@@ -461,6 +520,22 @@ describe('CustomersComponent live updates', () => {
       expect(events.observed).toBe(false);
       expect(reconnected.observed).toBe(false);
     });
+  });
+
+  it('reloads the list after a reconnect when the first load failed', async () => {
+    await create(Promise.reject(new Error('offline')));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('We could not load the customers.');
+    const page = Array.from({ length: 20 }, (_, i) => ({ sub: `s-${i}`, email: `u${i}@example.com` }));
+    mockCustomerService.searchCustomers.mockResolvedValueOnce(hits(...page));
+
+    reconnected.next();
+    await fixture.whenStable();
+
+    expect(rowTexts()).toHaveLength(20);
+    expect(fixture.nativeElement.textContent).not.toContain('We could not load the customers.');
+    expect(fixture.nativeElement.textContent).toContain('Load More');
   });
 
   it('does not subscribe for an admin who is not a superadmin', async () => {

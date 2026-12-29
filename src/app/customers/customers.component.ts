@@ -30,6 +30,7 @@ export class CustomersComponent implements OnInit, OnDestroy {
   pageSize = 20;
   hasMore = false;
   loading = false;
+  loadFailed = false;
   exporting = false;
   searchQuery = '';
   sortField: string = 'email';
@@ -116,6 +117,11 @@ export class CustomersComponent implements OnInit, OnDestroy {
     if (this.appliedQuery) {
       return;
     }
+    // Nothing loaded to catch up from, so load the list itself.
+    if (this.loadFailed && this.currentOffset === 0) {
+      await this.loadCustomers();
+      return;
+    }
     try {
       const results = await this.customerService.searchCustomers({ limit: this.pageSize, from: 0 });
       if (this.appliedQuery) {
@@ -158,6 +164,7 @@ export class CustomersComponent implements OnInit, OnDestroy {
     }
     try {
       this.loading = true;
+      this.loadFailed = false;
       this.loadingService.addToFetchList('customers');
 
       const searchResults = await this.customerService.searchCustomers({
@@ -194,6 +201,9 @@ export class CustomersComponent implements OnInit, OnDestroy {
       await this.loadActiveBookingFlags(added);
     } catch (error) {
       this.logger.error(error);
+      if (seq === this.loadSeq) {
+        this.loadFailed = true;
+      }
     } finally {
       if (seq === this.loadSeq) {
         this.loading = false;
