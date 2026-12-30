@@ -341,3 +341,33 @@ describe('WaitingRoomAdminComponent offering switch', () => {
     expect(buttons.map(b => b.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
   });
 });
+
+describe('WaitingRoomAdminComponent queue details', () => {
+  it.each([
+    ['the saved totals', { abandonedCount: 9 }, '9 Abandoned'],
+    ['the abandoned entries when there is no saved total', {}, '8 Abandoned'],
+  ])('shows %s', async (_name, saved, abandoned) => {
+    const queueId = 'QUEUE#MODE2#global#1#2026-12-28';
+    const wrService = {
+      listQueues: jest.fn().mockResolvedValue([{ queueId, queueStatus: 'closed', totalEntries: 13, admittedCount: 4 }]),
+      listSchedules: jest.fn().mockResolvedValue({ schedules: [], runs: [] }),
+      getQueueMetrics: jest.fn().mockResolvedValue({
+        queueId, admittedCount: 4, ...saved,
+        counts: { waiting: 0, admitting: 0, admitted: 1, expired: 3, abandoned: 8 },
+      }),
+    };
+    await TestBed.configureTestingModule({ imports: [WaitingRoomAdminComponent] })
+      .overrideComponent(WaitingRoomAdminComponent, { set: { providers: [{ provide: BsModalService, useValue: {} }] } })
+      .overrideProvider(WaitingRoomAdminService, { useValue: wrService })
+      .overrideProvider(ToastService, { useValue: { addMessage: jest.fn() } })
+      .overrideProvider(RealtimeService, { useValue: { topic$: jest.fn(() => new Subject()), refetchOn: jest.fn(() => new Subject<void>()) } })
+      .compileComponents();
+    const fixture = TestBed.createComponent(WaitingRoomAdminComponent);
+    await fixture.componentInstance.ngOnInit();
+    await fixture.componentInstance.toggleMetrics(queueId);
+    fixture.detectChanges();
+    const cards = [...fixture.nativeElement.querySelectorAll('.metrics-row .metric-card')] as HTMLElement[];
+    expect(cards.slice(0, 5).map(c => [...c.children].map(e => e.textContent!.trim()).join(' ')))
+      .toEqual(['0 Waiting', '0 Admitting', '4 Admitted', '3 Expired', abandoned]);
+  });
+});
