@@ -342,9 +342,9 @@
                       <div class="col-auto" *ngFor="let entry of [
                         { label: 'Waiting',   val: m.counts.waiting,   cls: 'text-primary' },
                         { label: 'Admitting', val: m.counts.admitting, cls: 'text-warning' },
-                        { label: 'Admitted',  val: m.counts.admitted,  cls: 'text-success' },
+                        { label: 'Admitted',  val: m.admittedCount,    cls: 'text-success' },
                         { label: 'Expired',   val: m.counts.expired,   cls: 'text-secondary' },
-                        { label: 'Abandoned', val: m.counts.abandoned, cls: 'text-danger' }
+                        { label: 'Abandoned', val: m.abandonedCount ?? m.counts.abandoned, cls: 'text-danger' }
                       ]">
                         <div class="metric-card text-center px-3">
                           <div class="fs-4 fw-bold" [ngClass]="entry.cls">{{ entry.val }}</div>
