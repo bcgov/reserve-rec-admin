@@ -254,7 +254,7 @@
                   </div>
                 </div>
                 <div 
-                    *ngIf="form.hasError('defaultCoordinates') && ((form.get('location.longitude')?.touched) || (form.get('location.latitude')?.touched))"
+                    *ngIf="form.hasError('defaultCoordinates')"
                     class="alert alert-danger small p-2 mt-2"
                   >
                     <strong>Invalid:</strong> please update the coordinates; cannot use default values.
