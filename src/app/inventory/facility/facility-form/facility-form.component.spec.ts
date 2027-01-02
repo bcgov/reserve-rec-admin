@@ -6,6 +6,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideToastr } from 'ngx-toastr';
 import { provideRouter } from '@angular/router';
+import { CollectionService } from '../../../services/collection.service';
 import { PermissionsService } from '../../../services/permissions.service';
 
 describe('FacilityFormComponent duplicate display name (#392)', () => {
@@ -92,5 +93,45 @@ describe('FacilityFormComponent ORCS input', () => {
 
   it('is editable for superadmins', async () => {
     expect((await renderOrcsAs({ superadmin: 'superadmin' })).enabled).toBe(true);
+  });
+});
+
+describe('FacilityFormComponent default location (#548)', () => {
+  const message = 'please update the coordinates';
+
+  async function render(isCreating: boolean) {
+    await TestBed.configureTestingModule({
+      imports: [FacilityFormComponent],
+      providers: [
+        ConfigService,
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideToastr(),
+        provideRouter([]),
+        // The create page's park picker loads its list as soon as it renders
+        { provide: CollectionService, useValue: { getAllCollections: async () => ({ items: [] }) } }
+      ]
+    })
+    .compileComponents();
+    const fixture = TestBed.createComponent(FacilityFormComponent);
+    fixture.componentRef.setInput('isCreating', isCreating);
+    fixture.detectChanges();
+    return fixture;
+  }
+
+  it('says the location has to change before anything is touched, until it does', async () => {
+    const fixture = await render(true);
+    expect(fixture.componentInstance.form.hasError('defaultCoordinates')).toBe(true);
+    expect(fixture.nativeElement.textContent).toContain(message);
+
+    fixture.componentInstance.updateLocationGeospatial([{ coordinates: [-122.94, 49.37] }]);
+    fixture.detectChanges();
+    expect(fixture.componentInstance.form.hasError('defaultCoordinates')).toBe(false);
+    expect(fixture.nativeElement.textContent).not.toContain(message);
+  });
+
+  it('does not show the message when editing a facility', async () => {
+    const fixture = await render(false);
+    expect(fixture.nativeElement.textContent).not.toContain(message);
   });
 });
